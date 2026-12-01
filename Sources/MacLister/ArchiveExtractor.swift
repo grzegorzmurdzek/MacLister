@@ -30,7 +30,7 @@ enum ArchiveExtractor {
     /// Longest suffixes first so "x.tar.gz" is not taken for a plain ".gz".
     private static let archiveSuffixes = [
         "tar.gz", "tar.bz2", "tar.xz", "tar.zst", "tar.lzma", "tar.z",
-        "tgz", "tbz2", "tbz", "txz", "tar", "zip", "7z", "rar", "cpio", "xar", "iso",
+        "tgz", "tbz2", "tbz", "txz", "tar", "zip", "7z", "rar", "lha", "lzh", "cab", "cpio", "xar", "iso",
     ]
     private static let streamSuffixes = ["gz", "bz2"]
 

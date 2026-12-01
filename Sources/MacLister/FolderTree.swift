@@ -225,8 +225,8 @@ final class FolderTreeController: NSObject, NSOutlineViewDataSource, NSOutlineVi
     var showHidden = false
     /// The user chose a folder, a list or a tag search.
     var onSelect: ((URL) -> Void)?
-    /// Files were dropped on a folder: urls, folder, the operation Finder rules chose.
-    var onDrop: (([URL], URL, NSDragOperation) -> Void)?
+    /// Files were dropped on a folder: urls, folder, modifier flags, source operation mask, window point.
+    var onDrop: (([URL], URL, NSEvent.ModifierFlags, NSDragOperation, NSPoint) -> Void)?
     var onOpenInNewLister: ((URL) -> Void)?
     var onOpenInNewTab: ((URL) -> Void)?
     var onHideTree: (() -> Void)?
@@ -987,9 +987,10 @@ final class FolderTreeController: NSObject, NSOutlineViewDataSource, NSOutlineVi
             return added
         }
         guard let node = item as? TreeNode, node.isDropTarget else { return false }
-        let operation = ListerViewController.dragOperation(for: urls, into: node.url, modifiers: NSEvent.modifierFlags, sourceMask: info.draggingSourceOperationMask)
+        let modifiers = NSEvent.modifierFlags
+        let operation = ListerViewController.dragOperation(for: urls, into: node.url, modifiers: modifiers, sourceMask: info.draggingSourceOperationMask)
         guard !urls.isEmpty, operation != [] else { return false }
-        onDrop?(urls, node.url, operation)
+        onDrop?(urls, node.url, modifiers, info.draggingSourceOperationMask, info.draggingLocation)
         return true
     }
 }

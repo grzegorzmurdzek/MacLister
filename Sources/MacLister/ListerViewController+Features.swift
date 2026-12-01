@@ -304,14 +304,17 @@ extension ListerViewController {
     /// Does what one step of a filetype says with these files. Returns false when there is nothing to do and the
     /// caller should open them the usual way (`open`, or `extract` for something that is no archive).
     func runFiletypeStep(_ step: FiletypeStep, on items: [FileItem]) -> Bool {
-        let urls = items.map(\.url)
+        runFiletypeStep(step, on: items.map(\.url))
+    }
+
+    func runFiletypeStep(_ step: FiletypeStep, on urls: [URL], targetFolder: URL? = nil) -> Bool {
         switch step.action {
         case .open, .separator:
             return false
         case .extract:
             let archives = urls.filter { ArchiveExtractor.isArchive($0) }
             guard !archives.isEmpty else { return false }
-            extractArchives(archives, from: model)
+            extractArchives(archives, from: model, into: targetFolder)
             return true
         case .quicklook:
             toggleQuickLook()
@@ -328,7 +331,7 @@ extension ListerViewController {
                 model.errorMessage = tr("Filetype has no \"command\"")
                 return true
             }
-            runFiletypeCommand(command, on: urls)
+            runFiletypeCommand(command, on: urls, targetFolder: targetFolder)
             return true
         case .lister:
             guard let name = step.lister, let action = ListerAction(rawValue: name) else {
@@ -338,19 +341,44 @@ extension ListerViewController {
             if action == .open { return false }     // that would come back here through the double-click
             perform(ListerButton(title: action.title, symbol: nil, action: action, command: step.command))
             return true
+        case .copy:
+            transfer(.copy, items: urls, into: targetFolder ?? destinationOrSelfURL)
+            return true
+        case .move:
+            transfer(.move, items: urls, into: targetFolder ?? destinationOrSelfURL)
+            return true
+        case .makeAlias:
+            makeLinksAtDrop(symbolic: false, items: urls, into: targetFolder ?? destinationOrSelfURL)
+            return true
+        case .makeSymlink:
+            makeLinksAtDrop(symbolic: true, items: urls, into: targetFolder ?? destinationOrSelfURL)
+            return true
+        case .ask:
+            presentDropMenu(for: urls, into: targetFolder ?? destinationOrSelfURL, anchorView: view, anchorPoint: nil)
+            return true
         }
     }
 
+    private var destinationOrSelfURL: URL {
+        let manager = ListerManager.shared
+        return manager.destinationController.flatMap { $0.model !== model ? $0.model.url : nil } ?? model.url
+    }
+
     /// A shell command of a filetype: {f}, {F}, {o}, {O} … stand for the files, see FiletypeCommand.
-    func runFiletypeCommand(_ template: String, on urls: [URL]) {
+    func runFiletypeCommand(_ template: String, on urls: [URL], targetFolder: URL? = nil) {
         if remoteUnavailable(tr("Shell commands")) { return }
         let destination = ListerManager.shared.destinationController?.model
         let usable = destination.map { $0 !== model && !$0.isRemote && $0.virtualPlace == nil } ?? false
+        let sourceDir = targetFolder != nil
+            ? (urls.first?.deletingLastPathComponent() ?? model.url)
+            : (model.virtualPlace == nil ? model.url : (urls.first?.deletingLastPathComponent() ?? model.url))
+        let destDir = targetFolder ?? (usable ? destination?.url : nil)
+        let destSelection = targetFolder == nil && usable ? (destination?.selectedURLs ?? []) : []
         let context = FiletypeCommand.Context(
-            directory: model.virtualPlace == nil ? model.url : (urls.first?.deletingLastPathComponent() ?? model.url),
+            directory: sourceDir,
             selection: urls,
-            destinationDirectory: usable ? destination?.url : nil,
-            destinationSelection: usable ? (destination?.selectedURLs ?? []) : [])
+            destinationDirectory: destDir,
+            destinationSelection: destSelection)
         let expansion = FiletypeCommand.expand(template, in: context)
         if let error = expansion.error { model.errorMessage = error; return }
         materialized(urls) { [weak self] in
@@ -366,27 +394,201 @@ extension ListerViewController {
 
     // MARK: - Drag and drop
 
+    enum ResolvedDrop: Equatable {
+        case refuse
+        case copy
+        case move
+        case makeAlias
+        case makeSymlink
+        case ask
+        case step(FiletypeStep)
+    }
+
     static func droppedURLs(from pasteboard: NSPasteboard) -> [URL] {
         let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         return (objects ?? []).map(\.standardizedFileURL)
     }
 
-    /// Finder rules: same volume moves, another volume copies, ⌥ forces copy, ⌘ forces move.
-    /// Returns [] (refuse) when an item is already in the target folder or the target lies inside an item.
-    static func dragOperation(for urls: [URL], into folder: URL, modifiers: NSEvent.ModifierFlags,
-                              sourceMask: NSDragOperation) -> NSDragOperation {
+    static func resolveDrop(for urls: [URL], into folder: URL, modifiers: NSEvent.ModifierFlags,
+                            sourceMask: NSDragOperation, store: FiletypeStore = .shared,
+                            defaultAction: DropAction = Settings.defaultDropAction) -> ResolvedDrop {
+        guard !urls.isEmpty else { return .refuse }
         let target = folder.standardizedFileURL.path
+        let customStep = store.dropStep(for: urls, shift: modifiers.contains(.shift))
+        let allowsSameFolderStep: Bool = {
+            guard let action = customStep?.action else { return false }
+            return action == .extract || action == .shell || action == .app || action == .lister || action == .quicklook
+        }()
+        let hasModifierOverride = modifiers.contains(.option) || modifiers.contains(.command)
         for url in urls {
             let item = url.standardizedFileURL
-            if item.deletingLastPathComponent().path == target { return [] }
-            if target == item.path || target.hasPrefix(item.path + "/") { return [] }
+            if target == item.path || target.hasPrefix(item.path + "/") { return .refuse }
+            if item.deletingLastPathComponent().path == target {
+                if hasModifierOverride || !allowsSameFolderStep { return .refuse }
+            }
         }
-        var wanted: NSDragOperation
-        if modifiers.contains(.option) { wanted = .copy }
-        else if modifiers.contains(.command) { wanted = .move }
-        else { wanted = urls.allSatisfy { sameVolume($0, folder) } ? .move : .copy }
-        if !sourceMask.contains(wanted) { wanted = sourceMask.contains(.copy) ? .copy : (sourceMask.contains(.move) ? .move : []) }
-        return wanted
+
+        func constrainTransfer(_ wanted: ResolvedDrop) -> ResolvedDrop {
+            if wanted == .move && !sourceMask.contains(.move) {
+                return sourceMask.contains(.copy) ? .copy : .refuse
+            }
+            if wanted == .copy && !sourceMask.contains(.copy) {
+                return sourceMask.contains(.move) ? .move : .refuse
+            }
+            return wanted
+        }
+
+        if modifiers.contains(.option) && modifiers.contains(.command) {
+            return .makeAlias
+        }
+        if modifiers.contains(.option) {
+            return constrainTransfer(.copy)
+        }
+        if modifiers.contains(.command) {
+            return constrainTransfer(.move)
+        }
+        if let customStep {
+            switch customStep.action {
+            case .copy:        return constrainTransfer(.copy)
+            case .move:        return constrainTransfer(.move)
+            case .makeAlias:   return .makeAlias
+            case .makeSymlink: return .makeSymlink
+            case .ask:         return .ask
+            case .extract, .app, .shell, .lister, .quicklook, .open:
+                return .step(customStep)
+            case .separator:
+                break
+            }
+        }
+        switch defaultAction {
+        case .finder:  return constrainTransfer(urls.allSatisfy { sameVolume($0, folder) } ? .move : .copy)
+        case .copy:    return constrainTransfer(.copy)
+        case .move:    return constrainTransfer(.move)
+        case .alias:   return .makeAlias
+        case .symlink: return .makeSymlink
+        case .ask:     return .ask
+        }
+    }
+
+    /// Finder rules by default (or customized via Settings / Filetypes): returns [] when drop is refused.
+    static func dragOperation(for urls: [URL], into folder: URL, modifiers: NSEvent.ModifierFlags,
+                              sourceMask: NSDragOperation) -> NSDragOperation {
+        switch resolveDrop(for: urls, into: folder, modifiers: modifiers, sourceMask: sourceMask) {
+        case .refuse:
+            return []
+        case .move:
+            return .move
+        case .copy:
+            return .copy
+        case .makeAlias, .makeSymlink:
+            if sourceMask.contains(.link) { return .link }
+            if sourceMask.contains(.copy) { return .copy }
+            if sourceMask.contains(.move) { return .move }
+            return .generic
+        case .ask, .step:
+            if sourceMask.contains(.copy) { return .copy }
+            if sourceMask.contains(.generic) { return .generic }
+            return .move
+        }
+    }
+
+    @discardableResult
+    func performResolvedDrop(urls: [URL], into folder: URL, modifiers: NSEvent.ModifierFlags,
+                             sourceMask: NSDragOperation, anchorView: NSView? = nil, anchorPoint: NSPoint? = nil) -> Bool {
+        if RemoteURL.isRemote(folder) {
+            let op = Self.remoteDragOperation(for: urls, modifiers: modifiers)
+            guard op != [] else { return false }
+            transfer(op == .move ? .move : .copy, items: urls, into: folder)
+            return true
+        }
+        let resolved = Self.resolveDrop(for: urls, into: folder, modifiers: modifiers, sourceMask: sourceMask)
+        switch resolved {
+        case .refuse:
+            return false
+        case .copy:
+            transfer(.copy, items: urls, into: folder)
+            return true
+        case .move:
+            transfer(.move, items: urls, into: folder)
+            return true
+        case .makeAlias:
+            makeLinksAtDrop(symbolic: false, items: urls, into: folder)
+            return true
+        case .makeSymlink:
+            makeLinksAtDrop(symbolic: true, items: urls, into: folder)
+            return true
+        case .step(let step):
+            runDropStep(step, on: urls, into: folder)
+            return true
+        case .ask:
+            let targetView = anchorView ?? view
+            let point = anchorPoint ?? targetView.convert(view.window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+            DispatchQueue.main.async { [weak self, weak targetView] in
+                guard let self, let targetView else { return }
+                self.presentDropMenu(for: urls, into: folder, anchorView: targetView, anchorPoint: point)
+            }
+            return true
+        }
+    }
+
+    private func runDropStep(_ step: FiletypeStep, on urls: [URL], into folder: URL) {
+        if !runFiletypeStep(step, on: urls, targetFolder: folder) {
+            if step.action == .extract {
+                model.errorMessage = tr("not a supported archive")
+            } else {
+                transfer(.copy, items: urls, into: folder)
+            }
+        }
+    }
+
+    func makeDropMenu(for urls: [URL], into folder: URL) -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ handler: @escaping () -> Void) {
+            let item = DropMenuItem(title: title, action: #selector(DropMenuItem.fire), keyEquivalent: "")
+            item.target = item
+            item.handler = handler
+            menu.addItem(item)
+        }
+        add(tr("Copy Here")) { [weak self] in self?.transfer(.copy, items: urls, into: folder) }
+        add(tr("Move Here")) { [weak self] in self?.transfer(.move, items: urls, into: folder) }
+        add(tr("Make Alias Here")) { [weak self] in self?.makeLinksAtDrop(symbolic: false, items: urls, into: folder) }
+        add(tr("Make Symbolic Link Here")) { [weak self] in self?.makeLinksAtDrop(symbolic: true, items: urls, into: folder) }
+        let archives = urls.filter { ArchiveExtractor.isArchive($0) }
+        if !archives.isEmpty {
+            add(tr("Extract Here")) { [weak self] in
+                guard let self else { return }
+                self.extractArchives(archives, from: self.model, into: folder)
+            }
+        }
+        let custom = FiletypeStore.shared.dropMenuSteps(for: urls)
+        if !custom.isEmpty {
+            menu.addItem(.separator())
+            for step in custom {
+                if step.action == .separator {
+                    if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
+                    continue
+                }
+                add(Self.title(of: step)) { [weak self] in self?.runDropStep(step, on: urls, into: folder) }
+            }
+            if menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.numberOfItems - 1) }
+        }
+        return menu
+    }
+
+    func presentDropMenu(for urls: [URL], into folder: URL, anchorView: NSView, anchorPoint: NSPoint?) {
+        let menu = makeDropMenu(for: urls, into: folder)
+        let point = anchorPoint ?? NSPoint(x: anchorView.bounds.midX, y: anchorView.bounds.midY)
+        menu.popUp(positioning: nil, at: point, in: anchorView)
+    }
+
+    func makeLinksAtDrop(symbolic: Bool, items urls: [URL], into folder: URL) {
+        if ArchiveBrowser.shared.location(of: folder) != nil {
+            flash(tr("“%@” is not available inside an archive: it is read-only. Copy the files out first.", symbolic ? tr("Make Symbolic Link") : tr("Make Alias")))
+            return
+        }
+        let result = LinkMaker.make(symbolic: symbolic, items: urls, in: folder)
+        ListerManager.shared.reloadListers(showing: [folder])
+        if !result.failures.isEmpty { model.errorMessage = result.failures.joined(separator: "; ") }
     }
 
     private static func sameVolume(_ a: URL, _ b: URL) -> Bool {
@@ -481,4 +683,9 @@ extension ListerViewController {
 extension ListerViewController {
     /// Test helper: selects the rows showing these URLs.
     func setSelectionForSheetTest(_ urls: [URL]) { select(urls: Set(urls)) }
+}
+
+private final class DropMenuItem: NSMenuItem {
+    var handler: (() -> Void)?
+    @objc func fire() { handler?() }
 }

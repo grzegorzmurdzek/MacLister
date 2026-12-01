@@ -100,6 +100,7 @@ private struct ListersSettingsView: View {
     @AppStorage("browseArchives") private var browseArchives = true
     @AppStorage("springLoadedFolders") private var springLoaded = true
     @AppStorage("newWindowStyle") private var windowStyle = NewWindowStyle.lister.rawValue
+    @AppStorage("defaultDropAction") private var defaultDropAction = DropAction.finder.rawValue
     @AppStorage("showIconPreviews") private var showIconPreviews = true
 
     var body: some View {
@@ -121,6 +122,9 @@ private struct ListersSettingsView: View {
                 Toggle("Open folders when you drag files over them", isOn: $springLoaded)
                 Text("Hold the files over a folder in a list, or a closed folder in the tree, for a moment and it opens, so you can carry them several levels down in one drag.")
                     .font(.caption).foregroundStyle(.secondary)
+                Picker("Drag and drop", selection: $defaultDropAction) {
+                    ForEach(DropAction.allCases, id: \.rawValue) { Text($0.menuTitle).tag($0.rawValue) }
+                }
                 Toggle("Select by dragging from file names", isOn: $dragSelect)
                 Text("Dragging from empty space of a row always selects. With this on, an unselected file name does too; a selected file is always dragged as a file.")
                     .font(.caption).foregroundStyle(.secondary)

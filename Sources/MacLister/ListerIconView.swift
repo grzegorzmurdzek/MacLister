@@ -19,6 +19,10 @@ final class ListerCollectionView: NSCollectionView, NSServicesMenuRequestor {
     var keyHandler: ((NSEvent) -> Bool)?
     /// The drag left the view or ended (spring-loaded folders stop waiting).
     var onDragEnd: (() -> Void)?
+    /// Validates a file drop at a point in view coordinates, returning the item path to highlight (for folders) and the drag operation.
+    var dropTarget: ((NSDraggingInfo, NSPoint) -> (highlight: IndexPath?, operation: NSDragOperation))?
+    /// Handles a dropped payload at a point in view coordinates.
+    var performDropHandler: ((NSDraggingInfo, NSPoint) -> Bool)?
     /// A double-click on an item: its index.
     var onDoubleClick: ((Int) -> Void)?
     /// The selection was changed by code or by the rubber band (the collection view does not tell its delegate then).
@@ -26,6 +30,7 @@ final class ListerCollectionView: NSCollectionView, NSServicesMenuRequestor {
     var servicesURLs: () -> [URL] = { [] }
     /// The item under the last right-click, -1 for empty space.
     private(set) var clickedItem = -1
+    private var highlightedDropPath: IndexPath?
     /// While the files are grouped each group is a section: the index of the first file of every section. Empty: one
     /// section with all of them.
     var sectionStarts: [Int] = []
@@ -41,15 +46,43 @@ final class ListerCollectionView: NSCollectionView, NSServicesMenuRequestor {
         return IndexPath(item: row - sectionStarts[section], section: section)
     }
 
-    // Only through super when NSCollectionView has the method (see ListerTableView: macOS 27 crashed on a missing one).
-    override func draggingExited(_ sender: NSDraggingInfo?) {
+    // Direct NSDraggingDestination handling: NSCollectionViewFlowLayout otherwise rejects drops over empty space or empty folders.
+    private func setDropHighlight(_ path: IndexPath?) {
+        guard highlightedDropPath != path else { return }
+        if let old = highlightedDropPath, let item = item(at: old) { item.highlightState = .none }
+        highlightedDropPath = path
+        if let path, let item = item(at: path) { item.highlightState = .asDropTarget }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let point = convert(sender.draggingLocation, from: nil)
+        guard let result = dropTarget?(sender, point) else {
+            setDropHighlight(nil)
+            return []
+        }
+        setDropHighlight(result.highlight)
+        return result.operation
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let point = convert(sender.draggingLocation, from: nil)
+        setDropHighlight(nil)
         onDragEnd?()
-        if DragDestination.superHas(#selector(NSDraggingDestination.draggingExited(_:)), in: NSCollectionView.self) { super.draggingExited(sender) }
+        return performDropHandler?(sender, point) ?? false
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        setDropHighlight(nil)
+        onDragEnd?()
     }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
+        setDropHighlight(nil)
         onDragEnd?()
-        if DragDestination.superHas(#selector(NSDraggingDestination.draggingEnded(_:)), in: NSCollectionView.self) { super.draggingEnded(sender) }
     }
 
     override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {

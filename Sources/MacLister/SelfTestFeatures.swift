@@ -873,6 +873,48 @@ enum SelfTestFeatures {
             check(VC.dragOperation(for: [a], into: dirB, modifiers: [.option], sourceMask: both) == .copy, "⌥ forces copy")
             check(VC.dragOperation(for: [a], into: dirB, modifiers: [.command], sourceMask: both) == .move, "⌘ forces move")
             check(VC.dragOperation(for: [a], into: dirB, modifiers: [], sourceMask: .copy) == .copy, "source that only allows copy gets copy")
+            let allOps: NSDragOperation = [.copy, .move, .link, .generic]
+            check(VC.resolveDrop(for: [a], into: dirB, modifiers: [.option, .command], sourceMask: allOps) == .makeAlias, "⌥⌘ resolves to Make Alias")
+            check(VC.dragOperation(for: [a], into: dirB, modifiers: [.option, .command], sourceMask: allOps) == .link, "⌥⌘ shows link badge")
+
+            let savedDropAction = Settings.defaultDropAction
+            let filetypesURL = FiletypeStore.shared.configURL
+            let savedFiletypesData = try? Data(contentsOf: filetypesURL)
+            var pngRule = FiletypeRule(extensions: ["png"], name: "PNG")
+            pngRule.dragAndDrop = FiletypeStep(action: .copy)
+            pngRule.shiftDragAndDrop = FiletypeStep(action: .makeSymlink)
+            pngRule.dragAndDropMenu = [FiletypeStep(action: .shell, command: "echo {f}", title: "Echo Drop")]
+            FiletypeStore.shared.save([pngRule] + FiletypeStore.defaults)
+            check(VC.resolveDrop(for: [a], into: dirB, modifiers: [], sourceMask: allOps) == .copy, "filetype dragAndDrop overrides Finder move on same volume")
+            check(VC.resolveDrop(for: [a], into: dirB, modifiers: [.shift], sourceMask: allOps) == .makeSymlink, "filetype ⇧ + dragAndDrop overrides drop action")
+            Settings.defaultDropAction = .ask
+            pngRule.dragAndDrop = nil
+            FiletypeStore.shared.save([pngRule] + FiletypeStore.defaults)
+            check(VC.resolveDrop(for: [a], into: dirB, modifiers: [], sourceMask: allOps) == .ask, "defaultDropAction = ask triggers action menu")
+            let dropMenuTitles = vc.makeDropMenu(for: [a], into: dirB).items.map(\.title)
+            check(dropMenuTitles.contains("Copy Here") && dropMenuTitles.contains("Make Alias Here") && dropMenuTitles.contains("Echo Drop"),
+                  "drop action menu lists standard and filetype custom entries: \(dropMenuTitles)")
+            vc.makeLinksAtDrop(symbolic: false, items: [a], into: dirB)
+            let createdAlias = dirB.appendingPathComponent("c.png alias")
+            check(fm.fileExists(atPath: createdAlias.path), "drop makeAlias creates alias in target folder")
+            try? fm.removeItem(at: createdAlias)
+            check(ArchiveExtractor.isArchive(URL(fileURLWithPath: "/tmp/demo.lha")) && ArchiveExtractor.isArchive(URL(fileURLWithPath: "/tmp/demo.lzh")) && ArchiveExtractor.isArchive(URL(fileURLWithPath: "/tmp/demo.cab")),
+                  "lha, lzh and cab are recognized as archives")
+            let stub = StubDraggingInfo()
+            stub.draggingPasteboard.clearContents()
+            stub.draggingPasteboard.writeObjects([a as NSURL])
+            two.model.navigate(to: dirB)
+            two.model.setShowAsIcons(true, remember: false)
+            check(two.listerViewController?.collectionView.draggingUpdated(stub) == .move, "icon view accepts file drops from list view even on empty folders")
+            two.model.setShowAsIcons(false, remember: false)
+            stub.draggingPasteboard.clearContents()
+            Settings.defaultDropAction = savedDropAction
+            if let savedFiletypesData {
+                try? savedFiletypesData.write(to: filetypesURL)
+            } else {
+                try? fm.removeItem(at: filetypesURL)
+            }
+            _ = FiletypeStore.shared.currentRules()
             two.model.navigate(to: dirB)
             two.listerViewController?.transfer(.copy, items: [a], into: dirB)
         }

@@ -104,6 +104,22 @@ enum AppTheme: String, CaseIterable {
     }
 }
 
+/// Default action when files are dragged and dropped onto a lister or folder (when no filetype rule overrides it).
+enum DropAction: String, CaseIterable {
+    case finder, copy, move, alias, symlink, ask
+
+    var menuTitle: String {
+        switch self {
+        case .finder:  return tr("Finder rules (move on same disk, copy between disks)")
+        case .copy:    return tr("Always copy")
+        case .move:    return tr("Always move")
+        case .alias:   return tr("Create alias")
+        case .symlink: return tr("Create symbolic link")
+        case .ask:     return tr("Show action menu")
+        }
+    }
+}
+
 /// How the folder tree pane's background is drawn.
 enum TreeBackgroundStyle: String, CaseIterable {
     case solid, translucent
@@ -172,6 +188,7 @@ enum Settings {
             "treePaneMode": TreePaneMode.tabs.rawValue,
             "treeSelectedTab": 0,
             "appTheme": AppTheme.system.rawValue,
+            "defaultDropAction": DropAction.finder.rawValue,
         ])
     }
 
@@ -410,6 +427,12 @@ enum Settings {
 
     static func applyTheme() {
         NSApp.appearance = appTheme.appearance
+    }
+
+    /// Default Drag & Drop action when no filetype rule overrides it.
+    static var defaultDropAction: DropAction {
+        get { DropAction(rawValue: defaults.string(forKey: "defaultDropAction") ?? "") ?? .finder }
+        set { defaults.set(newValue.rawValue, forKey: "defaultDropAction") }
     }
 
     /// A double-click on an archive shows its contents like a folder (read-only) instead of handing it to the system.

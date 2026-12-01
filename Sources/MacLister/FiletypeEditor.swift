@@ -62,6 +62,9 @@ enum FiletypeEditing {
             if !shared.isEmpty, hasMenu(me), hasMenu(other) {
                 notes.append(Note(text: tr("Context-menu entries of “%@” are shown as well for %@.", name, list), warning: false))
             }
+            if above, !shared.isEmpty, me.dragAndDrop != nil, other.dragAndDrop != nil {
+                notes.append(Note(text: tr("“%@” above also fits %@ and overrides Drag & Drop: it wins for those files.", name, list), warning: true))
+            }
         }
         return notes
     }
@@ -235,6 +238,10 @@ struct FiletypeEditorView: View {
             })
         let optionDoubleClick = Binding<FiletypeStep?>(get: { rule.wrappedValue.optionDoubleClick },
                                                        set: { rule.wrappedValue.optionDoubleClick = $0 })
+        let dragAndDrop = Binding<FiletypeStep?>(get: { rule.wrappedValue.dragAndDrop },
+                                                 set: { rule.wrappedValue.dragAndDrop = $0 })
+        let shiftDragAndDrop = Binding<FiletypeStep?>(get: { rule.wrappedValue.shiftDragAndDrop },
+                                                      set: { rule.wrappedValue.shiftDragAndDrop = $0 })
         return Form {
             Section("Which files") {
                 TextField("Name", text: Binding(get: { rule.wrappedValue.name ?? "" }, set: { rule.wrappedValue.name = $0.isEmpty ? nil : $0 }))
@@ -257,6 +264,13 @@ struct FiletypeEditorView: View {
                 SystemDefaultRow(extensions: rule.wrappedValue.extensions)
                 Text("Filetypes higher in the list come first: the first one that fits the file and has a double-click decides. The context-menu entries of all that fit are shown, from top to bottom.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Drag and drop") {
+                FiletypeStepEditor(title: "Drag & drop", step: dragAndDrop, noneLabel: "Use default (Finder / Settings)", forDrop: true)
+                FiletypeStepEditor(title: "⇧ + drag & drop", step: shiftDragAndDrop, noneLabel: "Same as drag & drop", forDrop: true)
+                MenuStepsEditor(steps: Binding(get: { rule.wrappedValue.dragAndDropMenu ?? [] },
+                                               set: { rule.wrappedValue.dragAndDropMenu = $0.isEmpty ? nil : $0 }),
+                                forDrop: true)
             }
             Section("Context menu") {
                 MenuStepsEditor(steps: Binding(get: { rule.wrappedValue.menu ?? [] },
@@ -291,8 +305,16 @@ struct FiletypeStepEditor: View {
     /// The text for "no step"; nil when a step is required.
     var noneLabel: LocalizedStringKey?
     var allowSeparator = false
+    var forDrop = false
+    var allowAsk = true
 
-    private static let kinds: [FiletypeStep.Action] = [.open, .extract, .quicklook, .app, .shell, .lister]
+    private static let openKinds: [FiletypeStep.Action] = [.open, .extract, .quicklook, .app, .shell, .lister]
+    private static let dropKinds: [FiletypeStep.Action] = [.copy, .move, .makeAlias, .makeSymlink, .extract, .ask, .app, .shell, .lister]
+
+    private var kinds: [FiletypeStep.Action] {
+        let base = forDrop ? Self.dropKinds : Self.openKinds
+        return allowAsk ? base : base.filter { $0 != .ask }
+    }
 
     private static func label(_ action: FiletypeStep.Action) -> LocalizedStringKey {
         switch action {
@@ -302,6 +324,11 @@ struct FiletypeStepEditor: View {
         case .app: return "Open with application"
         case .shell: return "Run shell command"
         case .lister: return "Lister action"
+        case .copy: return "Copy"
+        case .move: return "Move"
+        case .makeAlias: return "Make Alias"
+        case .makeSymlink: return "Make Symbolic Link"
+        case .ask: return "Show action menu"
         case .separator: return "Separator"
         }
     }
@@ -324,7 +351,7 @@ struct FiletypeStepEditor: View {
         VStack(alignment: .leading, spacing: 4) {
             Picker(title, selection: action) {
                 if let noneLabel { Text(noneLabel).tag(Optional<FiletypeStep.Action>.none) }
-                ForEach(Self.kinds, id: \.self) { Text(Self.label($0)).tag(Optional($0)) }
+                ForEach(kinds, id: \.self) { Text(Self.label($0)).tag(Optional($0)) }
                 if allowSeparator { Text(Self.label(.separator)).tag(Optional(FiletypeStep.Action.separator)) }
             }
             if let current = step {
@@ -387,6 +414,7 @@ struct FiletypeStepEditor: View {
 /// The entries of the context menu of a filetype: order, title and what each one does.
 struct MenuStepsEditor: View {
     @Binding var steps: [FiletypeStep]
+    var forDrop = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -409,7 +437,7 @@ struct MenuStepsEditor: View {
                     if step.action != .separator {
                         FiletypeStepEditor(title: "Action", step: Binding(get: { steps.indices.contains(index) ? steps[index] : nil },
                                                                         set: { if steps.indices.contains(index), let value = $0 { steps[index] = value } }),
-                                           noneLabel: nil)
+                                           noneLabel: nil, forDrop: forDrop, allowAsk: false)
                     }
                 }
                 if index < steps.count - 1 { Divider() }
@@ -418,7 +446,9 @@ struct MenuStepsEditor: View {
                 Button("Add Entry") { steps.append(FiletypeStep(action: .shell, title: nil)) }
                 Button("Add Separator") { steps.append(FiletypeStep(action: .separator)) }
             }
-            Text("These entries are added to the context menu of files of this type, after Open With. The entries of every filetype that fits the file are shown. With several files selected, only those of filetypes that fit all of them.")
+            Text(forDrop
+                 ? "These entries are shown in the popup menu when Drag & Drop uses Show action menu for files of this type."
+                 : "These entries are added to the context menu of files of this type, after Open With. The entries of every filetype that fits the file are shown. With several files selected, only those of filetypes that fit all of them.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .buttonStyle(.borderless)

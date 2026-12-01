@@ -218,6 +218,11 @@ struct FiletypeStep: Codable, Equatable {
         case app         // open with `app` (bundle identifier or path to an .app)
         case shell       // run `command` (see FiletypeCommand for {f}, {F}, {o}, {O} …)
         case lister      // a button action of the lister (`lister`: "checksums", "batchRename" …)
+        case copy        // Drag & Drop: copy into target folder
+        case move        // Drag & Drop: move into target folder
+        case makeAlias   // Drag & Drop: create Finder alias in target folder
+        case makeSymlink // Drag & Drop: create symbolic link in target folder
+        case ask         // Drag & Drop: show action menu on drop
         case separator   // menu only: a divider
     }
     var action: Action
@@ -246,6 +251,12 @@ struct FiletypeRule: Codable, Equatable {
     var optionDoubleClick: FiletypeStep?
     /// Entries of the context menu for files of this type.
     var menu: [FiletypeStep]?
+    /// Drag & drop onto a folder or lister.
+    var dragAndDrop: FiletypeStep?
+    /// ⇧ + drag & drop override.
+    var shiftDragAndDrop: FiletypeStep?
+    /// Extra entries shown when Drag & Drop opens the action menu.
+    var dragAndDropMenu: [FiletypeStep]?
 
     /// The double-click as a step.
     var doubleClick: FiletypeStep { FiletypeStep(action: action ?? .open, app: app, command: command, title: nil, lister: lister) }
@@ -269,7 +280,7 @@ final class FiletypeStore {
     static let shared = FiletypeStore()
 
     static let defaults: [FiletypeRule] = [
-        FiletypeRule(extensions: ["zip", "tar", "tar.gz", "tgz", "tar.bz2", "tbz2", "tar.xz", "txz", "tar.zst", "7z", "rar", "gz", "bz2"],
+        FiletypeRule(extensions: ["zip", "tar", "tar.gz", "tgz", "tar.bz2", "tbz2", "tar.xz", "txz", "tar.zst", "7z", "rar", "lha", "lzh", "cab", "gz", "bz2"],
                      action: .extract),
     ] + diskAndFolderTypes
 
@@ -336,6 +347,7 @@ final class FiletypeStore {
             rule.extensions = rule.extensions.filter { !$0.isEmpty }
             if rule.name?.isEmpty == true { rule.name = nil }
             if rule.menu?.isEmpty == true { rule.menu = nil }
+            if rule.dragAndDropMenu?.isEmpty == true { rule.dragAndDropMenu = nil }
             return rule
         }
         let encoder = JSONEncoder()
@@ -372,19 +384,49 @@ final class FiletypeStore {
         }
     }
 
+    /// First matching Drag & Drop step when all dragged items agree on the same step (else nil to use defaults).
+    func dropStep(for urls: [URL], shift: Bool) -> FiletypeStep? {
+        guard !urls.isEmpty else { return nil }
+        var resolved: [FiletypeStep] = []
+        resolved.reserveCapacity(urls.count)
+        for url in urls {
+            let matching = rules(for: url)
+            let step: FiletypeStep? = shift
+                ? (matching.first { $0.shiftDragAndDrop != nil }?.shiftDragAndDrop ?? matching.first { $0.dragAndDrop != nil }?.dragAndDrop)
+                : matching.first { $0.dragAndDrop != nil }?.dragAndDrop
+            guard let step else { return nil }
+            resolved.append(step)
+        }
+        guard let first = resolved.first, resolved.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
+    private func matchingRules(for allURLs: [URL]) -> [FiletypeRule] {
+        guard let first = allURLs.first else { return [] }
+        reloadIfNeeded()
+        let names = allURLs.map { ($0.lastPathComponent.lowercased(), Self.kind(of: $0)) }
+        return rules(for: first).filter { rule in names.allSatisfy { Self.matches(rule, name: $0.0, kind: $0.1) } }
+    }
+
+    private func collectedSteps(for urls: [URL], extract: (FiletypeRule) -> [FiletypeStep]?) -> [FiletypeStep] {
+        var steps: [FiletypeStep] = []
+        for rule in matchingRules(for: urls) {
+            guard let list = extract(rule), !list.isEmpty else { continue }
+            if !steps.isEmpty { steps.append(FiletypeStep(action: .separator)) }
+            steps.append(contentsOf: list)
+        }
+        return steps
+    }
+
     /// The context-menu entries for these files: those of every rule that fits all of them, one rule after another
     /// with a divider between rules.
     func menuSteps(for urls: [URL]) -> [FiletypeStep] {
-        guard let first = urls.first else { return [] }
-        reloadIfNeeded()
-        let names = urls.map { ($0.lastPathComponent.lowercased(), Self.kind(of: $0)) }
-        var steps: [FiletypeStep] = []
-        for rule in rules(for: first) where names.allSatisfy({ Self.matches(rule, name: $0.0, kind: $0.1) }) {
-            guard let menu = rule.menu, !menu.isEmpty else { continue }
-            if !steps.isEmpty { steps.append(FiletypeStep(action: .separator)) }
-            steps.append(contentsOf: menu)
-        }
-        return steps
+        collectedSteps(for: urls, extract: \.menu)
+    }
+
+    /// Extra entries shown in the Drag & Drop action menu for these files.
+    func dropMenuSteps(for urls: [URL]) -> [FiletypeStep] {
+        collectedSteps(for: urls, extract: \.dragAndDropMenu)
     }
 
     private func reloadIfNeeded() {

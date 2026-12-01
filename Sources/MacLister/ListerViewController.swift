@@ -400,8 +400,10 @@ final class ListerViewController: NSViewController {
             guard let self, url.standardizedFileURL != self.model.url else { return }
             self.model.navigate(to: url)
         }
-        treeController.onDrop = { [weak self] urls, folder, operation in
-            self?.transfer(operation == .move ? .move : .copy, items: urls, into: folder)
+        treeController.onDrop = { [weak self] urls, folder, modifiers, sourceMask, windowPoint in
+            guard let self else { return }
+            let local = self.view.convert(windowPoint, from: nil)
+            self.performResolvedDrop(urls: urls, into: folder, modifiers: modifiers, sourceMask: sourceMask, anchorView: self.view, anchorPoint: local)
         }
         treeController.onOpenInNewLister = { [weak self] url in
             guard let controller = self?.windowController else { return }
@@ -535,8 +537,8 @@ final class ListerViewController: NSViewController {
 
         // Drag and drop: files can be dragged out of this table and dropped onto it (or onto a folder row).
         tableView.registerForDraggedTypes([.fileURL])
-        tableView.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
-        tableView.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
+        tableView.setDraggingSourceOperationMask([.copy, .move, .link, .generic], forLocal: true)
+        tableView.setDraggingSourceOperationMask([.copy, .move, .link, .generic], forLocal: false)
         tableView.draggingDestinationFeedbackStyle = .regular
 
         tableView.servicesURLs = { [weak self] in
@@ -908,10 +910,10 @@ extension ListerViewController: NSTableViewDataSource, NSTableViewDelegate {
     func performDrop(_ info: NSDraggingInfo, row: Int, operation: NSTableView.DropOperation) -> Bool {
         let urls = Self.droppedURLs(from: info.draggingPasteboard)
         guard !model.isVirtual else { return false }
-        let kind = dropOperation(for: info, row: row, operation: operation)
-        guard !urls.isEmpty, kind != [] else { return false }
-        transfer(kind == .move ? .move : .copy, items: urls, into: dropFolder(forRow: row, operation: operation))
-        return true
+        let target = dropFolder(forRow: row, operation: operation)
+        let localPoint = view.convert(info.draggingLocation, from: nil)
+        return performResolvedDrop(urls: urls, into: target, modifiers: NSEvent.modifierFlags,
+                                   sourceMask: info.draggingSourceOperationMask, anchorView: view, anchorPoint: localPoint)
     }
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo,
@@ -1193,29 +1195,29 @@ extension ListerViewController {
 
     /// Unpacks the given archives into sub-folders of the destination lister's folder, or of the
     /// folder of `sourceModel` when no destination is set.
-    func extractArchives(_ archives: [URL], from sourceModel: ListerModel) {
+    func extractArchives(_ archives: [URL], from sourceModel: ListerModel, into destinationFolder: URL? = nil) {
         let manager = ListerManager.shared
         // an archive inside an archive has to come out of the outer one first
         if ArchiveBrowser.shared.needsMaterialization(archives) {
-            materialized(archives) { [weak self] in self?.extractArchives(archives, from: sourceModel) }
+            materialized(archives) { [weak self] in self?.extractArchives(archives, from: sourceModel, into: destinationFolder) }
             return
         }
         model.errorMessage = nil
         let targetModel = manager.destinationController?.model ?? sourceModel
         // Archives are unpacked with local tools into a local folder: not from or onto a server, nor into a list.
-        if sourceModel.isRemote || targetModel.isRemote {
+        if sourceModel.isRemote || (destinationFolder == nil && targetModel.isRemote) {
             flash(tr("Not available on a server yet: %@", tr("Extract")))
             return
         }
-        if let place = targetModel.virtualPlace {
+        if destinationFolder == nil, let place = targetModel.virtualPlace {
             flash(tr("%@ is not available in “%@”: open a folder first", tr("Extract"), place.title))
             return
         }
-        if ArchiveBrowser.shared.location(of: targetModel.url) != nil {         // an archive is read-only: pick a destination lister
+        if destinationFolder.map({ ArchiveBrowser.shared.location(of: $0) != nil }) ?? (ArchiveBrowser.shared.location(of: targetModel.url) != nil) {
             flash(tr("“%@” is not available inside an archive: it is read-only. Copy the files out first.", tr("Extract")))
             return
         }
-        let target = targetModel.url
+        let target = destinationFolder ?? targetModel.url
         let message = archives.count == 1 ? tr("Extracting 1 archive…") : trCount("Extracting %d archives…", archives.count)
 
         let job = ExtractJob(archives: archives, into: target)
@@ -2193,6 +2195,11 @@ extension ListerViewController {
             return tr("Open in %@", FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: ""))
         case .shell: return step.command.map { String($0.prefix(32)) } ?? tr("Run Command")
         case .lister: return step.lister.flatMap(ListerAction.init(rawValue:))?.title ?? tr("Run Command")
+        case .copy: return tr("Copy")
+        case .move: return tr("Move")
+        case .makeAlias: return tr("Make Alias")
+        case .makeSymlink: return tr("Make Symbolic Link")
+        case .ask: return tr("Show action menu")
         }
     }
 

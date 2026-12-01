@@ -90,8 +90,14 @@ extension ListerViewController {
             return self.selectedItems.map(\.url)
         }
         collectionView.registerForDraggedTypes([.fileURL])
-        collectionView.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
-        collectionView.setDraggingSourceOperationMask([.copy, .move], forLocal: false)
+        collectionView.setDraggingSourceOperationMask([.copy, .move, .link, .generic], forLocal: true)
+        collectionView.setDraggingSourceOperationMask([.copy, .move, .link, .generic], forLocal: false)
+        collectionView.dropTarget = { [weak self] info, point in
+            self?.iconDropTarget(for: info, at: point) ?? (nil, [])
+        }
+        collectionView.performDropHandler = { [weak self] info, point in
+            self?.performIconDrop(for: info, at: point) ?? false
+        }
         let menu = NSMenu()
         menu.delegate = self
         collectionView.menu = menu
@@ -310,32 +316,33 @@ extension ListerViewController: NSCollectionViewDataSource, NSCollectionViewDele
         dragWriter(forRow: self.collectionView.row(for: indexPath))
     }
 
-    func collectionView(_ collectionView: NSCollectionView, validateDrop draggingInfo: NSDraggingInfo,
-                        proposedIndexPath proposedDropIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
-                        dropOperation proposedDropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
-        guard !Self.droppedURLs(from: draggingInfo.draggingPasteboard).isEmpty, !model.isVirtual, !model.isInArchive else {
-            springLoader.cancel()
-            return []
-        }
-        let row = self.collectionView.row(for: proposedDropIndexPath.pointee as IndexPath)
-        let onFolder = proposedDropOperation.pointee == .on && rows.indices.contains(row) && rows[row].isNavigable
-        if onFolder {
-            let folder = rows[row].url
-            springLoader.hover(folder) { [weak self] in self?.model.navigate(to: folder) }
-        } else {
-            // anywhere else the files go into the folder shown: the end of the grid, nothing highlighted
-            springLoader.cancel()
-            proposedDropIndexPath.pointee = self.collectionView.indexPath(forRow: rows.count) as NSIndexPath
-            proposedDropOperation.pointee = .before
-        }
-        return dropOperation(for: draggingInfo, row: onFolder ? row : -1, operation: onFolder ? .on : .above)
+    private func iconFolderRow(at point: NSPoint) -> (row: Int, path: IndexPath)? {
+        guard let path = collectionView.indexPathForItem(at: point) else { return nil }
+        let row = collectionView.row(for: path)
+        guard rows.indices.contains(row), rows[row].isNavigable else { return nil }
+        return (row, path)
     }
 
-    func collectionView(_ collectionView: NSCollectionView, acceptDrop draggingInfo: NSDraggingInfo,
-                        indexPath: IndexPath, dropOperation: NSCollectionView.DropOperation) -> Bool {
+    private func iconDropTarget(for draggingInfo: NSDraggingInfo, at point: NSPoint) -> (highlight: IndexPath?, operation: NSDragOperation) {
+        guard !Self.droppedURLs(from: draggingInfo.draggingPasteboard).isEmpty, !model.isVirtual, !model.isInArchive else {
+            springLoader.cancel()
+            return (nil, [])
+        }
+        if let folderTarget = iconFolderRow(at: point) {
+            let folder = rows[folderTarget.row].url
+            springLoader.hover(folder) { [weak self] in self?.model.navigate(to: folder) }
+            let op = dropOperation(for: draggingInfo, row: folderTarget.row, operation: .on)
+            return (op == [] ? nil : folderTarget.path, op)
+        }
         springLoader.cancel()
-        let row = self.collectionView.row(for: indexPath)
-        let onFolder = dropOperation == .on && rows.indices.contains(row) && rows[row].isNavigable
-        return performDrop(draggingInfo, row: onFolder ? row : -1, operation: onFolder ? .on : .above)
+        return (nil, dropOperation(for: draggingInfo, row: -1, operation: .above))
+    }
+
+    private func performIconDrop(for draggingInfo: NSDraggingInfo, at point: NSPoint) -> Bool {
+        springLoader.cancel()
+        if let folderTarget = iconFolderRow(at: point) {
+            return performDrop(draggingInfo, row: folderTarget.row, operation: .on)
+        }
+        return performDrop(draggingInfo, row: -1, operation: .above)
     }
 }
