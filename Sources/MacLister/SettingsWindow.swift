@@ -12,6 +12,7 @@ private struct GeneralSettingsView: View {
     @AppStorage("autoAssignRoles") private var autoRoles = true
     @AppStorage("showDockIcon") private var showDockIcon = true
     @AppStorage("listersOnAllDesktops") private var allDesktops = false
+    @AppStorage("appTheme") private var theme = AppTheme.system.rawValue
     @State private var language = AppLanguage.current
 
     private var startsOnDevices: Bool { startDirectory == VirtualPlace.devices.url.absoluteString }
@@ -55,24 +56,24 @@ private struct GeneralSettingsView: View {
                     .onChange(of: allDesktops) { _ in ListerManager.shared.applyDesktopBehavior() }
                 Text("To keep your listers on a desktop of their own, switch to that desktop and choose Move All Listers to This Desktop (menu-bar icon, Dock icon or a shortcut). Or Control-click the Dock icon → Options → Assign To → This Desktop.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
                 Toggle("Show MacLister in the Dock", isOn: $showDockIcon)
                     .onChange(of: showDockIcon) { _ in (NSApp.delegate as? AppDelegate)?.applyDockIconPreference() }
-            } header: {
-                Text("Dock")
-            } footer: {
                 Text("Right-click the Dock icon for the open listers and New Lister. The menu-bar icon stays either way.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
+                Picker("Theme", selection: $theme) {
+                    ForEach(AppTheme.allCases, id: \.rawValue) { Text($0.menuTitle).tag($0.rawValue) }
+                }
+                .onChange(of: theme) { _ in Settings.applyTheme() }
                 Picker("Interface language", selection: $language) {
                     ForEach(AppLanguage.allCases, id: \.self) { Text($0.menuTitle).tag($0) }
                 }
                 .onChange(of: language) { AppDelegate.switchLanguage($0) }
             } header: {
-                Text("Language")
+                Text("Appearance & Language")
             } footer: {
-                Text("A change takes effect after MacLister restarts.")
+                Text("A language change takes effect after MacLister restarts.")
             }
         }
         .formStyle(.grouped)
@@ -479,8 +480,8 @@ final class SettingsSplitController: NSSplitViewController {
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarHost)
         sidebarItem.canCollapse = false
-        sidebarItem.minimumThickness = 185
-        sidebarItem.maximumThickness = 230
+        sidebarItem.minimumThickness = 215
+        sidebarItem.maximumThickness = 260
         sidebarItem.holdingPriority = .defaultHigh
 
         let detailItem = NSSplitViewItem(viewController: detailHost)
@@ -573,8 +574,8 @@ enum SettingsWindow {
         let created = NSWindow(contentViewController: controller)
         created.styleMask = [.titled, .closable, .resizable]
         created.isReleasedWhenClosed = false
-        created.setContentSize(NSSize(width: 820, height: 580))
-        created.contentMinSize = NSSize(width: 740, height: 480)
+        created.setContentSize(NSSize(width: 840, height: 580))
+        created.contentMinSize = NSSize(width: 765, height: 480)
         created.title = tabs[initial].title
         created.center()
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: created, queue: .main) { _ in window = nil }

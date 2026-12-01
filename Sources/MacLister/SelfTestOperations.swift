@@ -176,6 +176,19 @@ enum SelfTestOperations {
         UserDefaults.standard.set(ButtonBarPosition.bottom.rawValue, forKey: "buttonBarPosition")
         check(Settings.buttonBarPosition == .bottom, "the position picker's key is the one the app reads")
         UserDefaults.standard.set(before.rawValue, forKey: "buttonBarPosition")
+        let themeBefore = Settings.appTheme
+        let appAppearanceBefore = NSApp.appearance
+        Settings.appTheme = .dark
+        Settings.applyTheme()
+        check(NSApp.appearance?.name == .darkAqua, "dark theme applies darkAqua appearance")
+        Settings.appTheme = .light
+        Settings.applyTheme()
+        check(NSApp.appearance?.name == .aqua, "light theme applies aqua appearance")
+        Settings.appTheme = .system
+        Settings.applyTheme()
+        check(NSApp.appearance == nil, "system theme resets NSApp.appearance to nil")
+        Settings.appTheme = themeBefore
+        NSApp.appearance = appAppearanceBefore
 
         // --- the menu shows the shortcut the user assigned, not a fixed one
         if let delegate = NSApp.delegate as? AppDelegate {

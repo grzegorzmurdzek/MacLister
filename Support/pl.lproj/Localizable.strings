@@ -1199,3 +1199,9 @@
 "md, txt, tar.gz" = "md, txt, tar.gz";
 "Window & keys" = "Okno i klawisze";
 "Right-click a folder in the tree or drag it onto Favorites to add or remove items." = "Kliknij folder w drzewie prawym przyciskiem lub przeciągnij go na Ulubione, aby dodawać i usuwać elementy.";
+"Appearance & Language" = "Wygląd i język";
+"Theme" = "Motyw";
+"System settings" = "Ustawienia systemowe";
+"Light" = "Jasny";
+"Dark" = "Ciemny";
+"A language change takes effect after MacLister restarts." = "Zmiana języka zadziała po ponownym uruchomieniu MacListera.";

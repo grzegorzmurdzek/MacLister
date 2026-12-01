@@ -83,6 +83,27 @@ enum TabDoubleClickAction: String, CaseIterable {
     }
 }
 
+/// Interface appearance for MacLister: follow macOS or force light / dark.
+enum AppTheme: String, CaseIterable {
+    case system, light, dark
+
+    var menuTitle: String {
+        switch self {
+        case .system: return tr("System settings")
+        case .light:  return tr("Light")
+        case .dark:   return tr("Dark")
+        }
+    }
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light:  return NSAppearance(named: .aqua)
+        case .dark:   return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 /// How the folder tree pane's background is drawn.
 enum TreeBackgroundStyle: String, CaseIterable {
     case solid, translucent
@@ -150,6 +171,7 @@ enum Settings {
             "treeBackgroundStyle": TreeBackgroundStyle.solid.rawValue,
             "treePaneMode": TreePaneMode.tabs.rawValue,
             "treeSelectedTab": 0,
+            "appTheme": AppTheme.system.rawValue,
         ])
     }
 
@@ -378,6 +400,16 @@ enum Settings {
     static var treeSelectedTab: Int {
         get { defaults.integer(forKey: "treeSelectedTab") }
         set { defaults.set(newValue, forKey: "treeSelectedTab") }
+    }
+
+    /// Interface theme: system appearance, light, or dark.
+    static var appTheme: AppTheme {
+        get { AppTheme(rawValue: defaults.string(forKey: "appTheme") ?? "") ?? .system }
+        set { defaults.set(newValue.rawValue, forKey: "appTheme") }
+    }
+
+    static func applyTheme() {
+        NSApp.appearance = appTheme.appearance
     }
 
     /// A double-click on an archive shows its contents like a folder (read-only) instead of handing it to the system.
