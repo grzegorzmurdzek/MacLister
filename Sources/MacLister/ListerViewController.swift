@@ -245,6 +245,10 @@ final class ListerViewController: NSViewController {
                                                           onToggleRoleLock: { [weak self] in self?.toggleRoleLock($0) },
                                                           onConnect: { [weak self] in self?.connectChoice($0) },
                                                           onEditLabel: { [weak self] in self?.promptLabel() },
+                                                          onToggleSync: { [weak self] in
+                                                              guard let self, let c = self.windowController else { return }
+                                                              ListerManager.shared.toggleSyncBrowsing(for: c)
+                                                          },
                                                           onIconSize: { [weak self] in self?.setIconSize($0) }))
         let buttonBar = NSHostingView(rootView: ButtonBarView(model: model, store: .shared) { [weak self] in
             self?.perform($0)
@@ -697,8 +701,8 @@ final class ListerViewController: NSViewController {
             model.setShowAsIcons(false)
         case 49 where plain:                      // Space → Quick Look
             toggleQuickLook()
-        case 36 where plain, 76 where plain:      // Return / Enter → open
-            openSelection()
+        case 36 where plain, 76 where plain:      // Return / Enter → rename (Mac native) or open (Windows)
+            if Settings.navigationKeyMode == .macNative { renameSelection() } else { openSelection() }
         case 48 where plain:                      // Tab → next lister
             ListerManager.shared.focusNeighbour(of: windowController, forward: true)
         case 48 where mods == .shift:             // ⇧Tab → previous lister
@@ -721,7 +725,8 @@ final class ListerViewController: NSViewController {
             pasteFiles()
         case 6 where command:                     // ⌘Z → undo the last copy / move
             undoLastOperation()
-        case 51 where plain:                      // Backspace → Parent
+        case 51 where plain:                      // Backspace → Parent (Windows mode only)
+            guard Settings.navigationKeyMode == .windows else { return false }
             model.goParent()
         case 126 where command:                   // ⌘↑ → Parent
             model.goParent()
@@ -1091,6 +1096,7 @@ extension ListerViewController {
         case .splitTwoPanel:  splitTwoPanel()
         case .expandToTwoPanel: if let c = windowController { ListerManager.shared.expandToTwoPanel(c) }
         case .collapseToSinglePanel: collapseToSinglePanel()
+        case .toggleSyncBrowsing: if let c = windowController { ListerManager.shared.toggleSyncBrowsing(for: c) }
         case .duplicateFile:  duplicateSelection()
         case .selectPattern:  promptPattern(select: true)
         case .deselectPattern: promptPattern(select: false)
@@ -1377,6 +1383,11 @@ extension ListerViewController {
         return candidate
     }
 
+    private static func isNetworkVolume(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        return (try? url.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false
+    }
+
     private func confirmTrash() {
         if isRemote { confirmRemoteDelete(); return }
         if refuseInArchive(tr("Move to Trash")) { return }
@@ -1384,30 +1395,46 @@ extension ListerViewController {
         if refuseIfBusy(urls) { return }
         guard !urls.isEmpty, let window = view.window else { NSSound.beep(); return }
 
+        let permanent = urls.contains { Self.isNetworkVolume($0) }
         let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = urls.count == 1
-            ? tr("Move “%@” to the Trash?", urls[0].lastPathComponent)
-            : trCount("Move %d items to the Trash?", urls.count)
-        alert.informativeText = tr("You can restore them from the Trash.")
-        let trash = alert.addButton(withTitle: tr("Move to Trash"))
-        trash.hasDestructiveAction = true
-        alert.addButton(withTitle: tr("Cancel"))
+        alert.alertStyle = permanent ? .critical : .warning
+        if permanent {
+            alert.messageText = urls.count == 1
+                ? tr("Delete “%@” permanently?", urls[0].lastPathComponent)
+                : trCount("Delete %d items permanently?", urls.count)
+            alert.informativeText = tr("Items on network shares are deleted immediately and cannot be undone.")
+        } else {
+            alert.messageText = urls.count == 1
+                ? tr("Move “%@” to the Trash?", urls[0].lastPathComponent)
+                : trCount("Move %d items to the Trash?", urls.count)
+            alert.informativeText = tr("You can restore them from the Trash.")
+        }
+        let actionButton = alert.addButton(withTitle: permanent ? tr("Delete") : tr("Move to Trash"))
+        actionButton.hasDestructiveAction = true
+        actionButton.keyEquivalent = "\r"
+        let cancel = alert.addButton(withTitle: tr("Cancel"))
+        cancel.keyEquivalent = "\u{1b}"
 
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
             var result = TransferResult()
             for url in urls {
                 do {
-                    var landed: NSURL?
-                    try FileManager.default.trashItem(at: url, resultingItemURL: &landed)
-                    result.done.append(url)
-                    if let landed { result.pairs.append(TransferPair(source: url, target: landed as URL)) }
+                    if permanent {
+                        try FileManager.default.removeItem(at: url)
+                        result.done.append(url)
+                    } else {
+                        var landed: NSURL?
+                        try FileManager.default.trashItem(at: url, resultingItemURL: &landed)
+                        result.done.append(url)
+                        if let landed { result.pairs.append(TransferPair(source: url, target: landed as URL)) }
+                    }
                 } catch { result.failures.append("\(url.lastPathComponent): \(error.localizedDescription)") }
             }
             let failures = result.failures
             OperationLog.shared.record(kind: .trash, items: urls, result: result,
-                                       from: Self.placeName(urls.first?.deletingLastPathComponent()), to: tr("Trash"))
+                                       from: Self.placeName(urls.first?.deletingLastPathComponent()),
+                                       to: permanent ? tr("Deleted permanently") : tr("Trash"))
             self.model.reload()
             if !failures.isEmpty { self.model.errorMessage = failures.joined(separator: "; ") }
         }
@@ -1506,6 +1533,22 @@ extension ListerViewController: NSMenuDelegate {
         }
     }
 
+    private static var menuSymbolCache: [String: NSImage] = [:]
+
+    private static func menuSymbol(_ name: String) -> NSImage? {
+        if let cached = menuSymbolCache[name] { return cached }
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        menuSymbolCache[name] = image
+        return image
+    }
+
+    static func applyMenuImage(_ image: NSImage?, to item: NSMenuItem) {
+        item.image = image
+        if #available(macOS 27.0, *), image != nil {
+            item.preferredImageVisibility = .visible
+        }
+    }
+
     /// Builds the menu for the given selection (internal so the self-test can inspect it).
     func populate(_ menu: NSMenu, selection items: [FileItem]) {
         menu.removeAllItems()
@@ -1516,14 +1559,15 @@ extension ListerViewController: NSMenuDelegate {
             return
         }
 
-        func make(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
+        func make(_ title: String, symbol: String? = nil, _ run: @escaping () -> Void) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: #selector(contextMenuItemChosen(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = MenuAction(run)
+            if let symbol { Self.applyMenuImage(Self.menuSymbol(symbol), to: item) }
             return item
         }
-        func add(_ title: String, to target: NSMenu? = nil, _ run: @escaping () -> Void) {
-            (target ?? menu).addItem(make(title, run))
+        func add(_ title: String, symbol: String? = nil, to target: NSMenu? = nil, _ run: @escaping () -> Void) {
+            (target ?? menu).addItem(make(title, symbol: symbol, run))
         }
         /// A submenu that rarely used commands live in; it only appears when it got an item.
         func submenu(_ title: String, symbol: String? = nil) -> NSMenu {
@@ -1535,13 +1579,21 @@ extension ListerViewController: NSMenuDelegate {
             guard sub.numberOfItems > 0 else { return }
             let parent = NSMenuItem(title: sub.title, action: nil, keyEquivalent: "")
             parent.submenu = sub
-            if let symbol { parent.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            if let symbol { Self.applyMenuImage(Self.menuSymbol(symbol), to: parent) }
             menu.addItem(parent)
         }
         func hiddenItem() -> NSMenuItem {
-            let hidden = make(tr("Show Hidden Files")) { [weak self] in self?.model.toggleHidden() }
+            let hidden = make(tr("Show Hidden Files"), symbol: model.showHidden ? "eye" : "eye.slash") { [weak self] in self?.model.toggleHidden() }
             hidden.state = model.showHidden ? .on : .off
             return hidden
+        }
+        func syncItem() -> NSMenuItem {
+            let sync = make(tr("Synchronize Browsing"), symbol: "arrow.triangle.2.circlepath") { [weak self] in
+                guard let self, let c = self.windowController else { return }
+                ListerManager.shared.toggleSyncBrowsing(for: c)
+            }
+            sync.state = model.syncBrowsing ? .on : .off
+            return sync
         }
 
         /// Commands about this lister, not about the selection.
@@ -1552,10 +1604,10 @@ extension ListerViewController: NSMenuDelegate {
             let urls = items.map(\.url)
 
             // Open — like Finder: Open, Open With
-            add(items.count == 1 ? tr("Open") : trCount("Open %d Items", items.count)) { [weak self] in self?.openSelection() }
+            add(items.count == 1 ? tr("Open") : trCount("Open %d Items", items.count), symbol: "arrow.up.forward.app") { [weak self] in self?.openSelection() }
             if local { addOpenWith(to: menu, items: items) }
             if local, items.contains(where: { ArchiveExtractor.isArchive($0.url) }) {
-                add(tr("Extract")) { [weak self] in self?.extractSelection() }
+                add(tr("Extract"), symbol: "archivebox") { [weak self] in self?.extractSelection() }
             }
             if local { addFiletypeEntries(to: menu, items: items) }
             menu.addItem(.separator())
@@ -1563,8 +1615,8 @@ extension ListerViewController: NSMenuDelegate {
             // Our own: copy / move to the destination lister
             if let destination = ListerManager.shared.destinationController, destination.model !== model {
                 let name = destination.model.displayName
-                add(tr("Copy to “%@”", name)) { [weak self] in self?.startTransfer(.copy) }
-                add(tr("Move to “%@”", name)) { [weak self] in self?.startTransfer(.move) }
+                add(tr("Copy to “%@”", name), symbol: "doc.on.doc") { [weak self] in self?.startTransfer(.copy) }
+                add(tr("Move to “%@”", name), symbol: "arrowshape.turn.up.right") { [weak self] in self?.startTransfer(.move) }
                 menu.addItem(.separator())
             }
 
@@ -1576,41 +1628,41 @@ extension ListerViewController: NSMenuDelegate {
             }
 
             // The everyday commands stay on top; the rest is in Details and Make.
-            if local { add(tr("Info")) { [weak self] in self?.showInfo() } }
+            if local { add(tr("Info"), symbol: "info.circle") { [weak self] in self?.showInfo() } }
             if writable {
                 if items.count == 1 {
-                    add(tr("Rename…")) { [weak self] in self?.promptRename(items[0]) }
+                    add(tr("Rename…"), symbol: "pencil") { [weak self] in self?.promptRename(items[0]) }
                 } else if local {
-                    add(trCount("Rename %d Items…", items.count)) { [weak self] in self?.promptBatchRename() }
+                    add(trCount("Rename %d Items…", items.count), symbol: "pencil") { [weak self] in self?.promptBatchRename() }
                 }
             }
-            add(tr("Quick Look")) { [weak self] in self?.toggleQuickLook() }
+            add(tr("Quick Look"), symbol: "eye") { [weak self] in self?.toggleQuickLook() }
             if local {
-                add(tr("Copy")) { [weak self] in self?.copyFilesToPasteboard() }
-                if writable { add(tr("Cut")) { [weak self] in self?.copyFilesToPasteboard(cut: true) } }
+                add(tr("Copy"), symbol: "doc.on.doc") { [weak self] in self?.copyFilesToPasteboard() }
+                if writable { add(tr("Cut"), symbol: "scissors") { [weak self] in self?.copyFilesToPasteboard(cut: true) } }
             }
-            if local, canPaste { add(tr("Paste")) { [weak self] in self?.pasteFiles() } }
-            add(tr("Copy Path")) { [weak self] in self?.copyPaths(items.map(\.url)) }
+            if local, canPaste { add(tr("Paste"), symbol: "doc.on.clipboard") { [weak self] in self?.pasteFiles() } }
+            add(tr("Copy Path"), symbol: "link") { [weak self] in self?.copyPaths(items.map(\.url)) }
 
             let details = submenu(tr("Details"))
             let make = submenu(tr("Make"))
             if local {
-                if writable { add(tr("Attributes…"), to: details) { [weak self] in self?.promptAttributes() } }
+                if writable { add(tr("Attributes…"), symbol: "slider.horizontal.3", to: details) { [weak self] in self?.promptAttributes() } }
                 if items.contains(where: { !$0.isDirectory }) {
-                    add(tr("Checksums…"), to: details) { [weak self] in self?.showChecksums(for: urls) }
+                    add(tr("Checksums…"), symbol: "number", to: details) { [weak self] in self?.showChecksums(for: urls) }
                 }
                 if items.contains(where: \.isDirectory) {
-                    add(items.count == 1 ? tr("Calculate Folder Size") : tr("Calculate Folder Sizes"), to: details) { [weak self] in self?.calculateFolderSizes() }
+                    add(items.count == 1 ? tr("Calculate Folder Size") : tr("Calculate Folder Sizes"), symbol: "internaldrive", to: details) { [weak self] in self?.calculateFolderSizes() }
                 }
                 if writable {
-                    add(items.count == 1 ? tr("Compress “%@”", items[0].name) : trCount("Compress %d Items", items.count), to: make) { [weak self] in self?.compressSelection() }
-                    add(tr("Duplicate"), to: make) { [weak self] in self?.duplicateSelection() }
-                    add(tr("Make Alias"), to: make) { [weak self] in self?.makeLinks(symbolic: false) }
-                    add(tr("Make Symbolic Link"), to: make) { [weak self] in self?.makeLinks(symbolic: true) }
+                    add(items.count == 1 ? tr("Compress “%@”", items[0].name) : trCount("Compress %d Items", items.count), symbol: "archivebox", to: make) { [weak self] in self?.compressSelection() }
+                    add(tr("Duplicate"), symbol: "plus.square.on.square", to: make) { [weak self] in self?.duplicateSelection() }
+                    add(tr("Make Alias"), symbol: "arrow.uturn.forward", to: make) { [weak self] in self?.makeLinks(symbolic: false) }
+                    add(tr("Make Symbolic Link"), symbol: "link.circle", to: make) { [weak self] in self?.makeLinks(symbolic: true) }
                     make.addItem(.separator())
                 }
-                add(tr("Copy As…"), to: make) { [weak self] in self?.startTransferAs(.copy) }
-                if writable { add(tr("Move As…"), to: make) { [weak self] in self?.startTransferAs(.move) } }
+                add(tr("Copy As…"), symbol: "doc.on.doc", to: make) { [weak self] in self?.startTransferAs(.copy) }
+                if writable { add(tr("Move As…"), symbol: "arrowshape.turn.up.right", to: make) { [weak self] in self?.startTransferAs(.move) } }
             }
             if local {
                 attach(details, symbol: "info.circle")
@@ -1630,62 +1682,63 @@ extension ListerViewController: NSMenuDelegate {
             }
 
             if items.count == 1, items[0].isNavigable, local, !model.isInArchive {
-                add(tr("Open in New Lister")) { [weak self] in self?.openFolderInNewLister() }
-                if Settings.listerTabs { add(tr("Open in New Tab")) { [weak self] in self?.openFolderInNewTab() } }
+                add(tr("Open in New Lister"), symbol: "macwindow.badge.plus") { [weak self] in self?.openFolderInNewLister() }
+                if Settings.listerTabs { add(tr("Open in New Tab"), symbol: "plus.square.on.square") { [weak self] in self?.openFolderInNewTab() } }
             }
             if items.count == 1, items[0].isNavigable, let dst = ListerManager.shared.destinationController, dst.model !== model {
-                add(tr("Open in Destination")) { [weak self] in self?.showInDestination() }
+                add(tr("Open in Destination"), symbol: "arrow.right.square") { [weak self] in self?.showInDestination() }
             }
-            if local, writable { add(tr("Reveal in Finder")) { [weak self] in self?.revealInFinder() } }
+            if local, writable { add(tr("Reveal in Finder"), symbol: "magnifyingglass.circle") { [weak self] in self?.revealInFinder() } }
             menu.addItem(.separator())
 
             // Folder-level commands are one step further when files are selected.
-            if writable { add(tr("New Folder…"), to: lister) { [weak self] in self?.promptNewFolder() } }
-            if local, writable { add(tr("New Text File"), to: lister) { [weak self] in self?.createTextFile() } }
-            if local { add(tr("Terminal Here"), to: lister) { [weak self] in self?.openTerminal() } }
+            if writable { add(tr("New Folder…"), symbol: "folder.badge.plus", to: lister) { [weak self] in self?.promptNewFolder() } }
+            if local, writable { add(tr("New Text File"), symbol: "doc.badge.plus", to: lister) { [weak self] in self?.createTextFile() } }
+            if local { add(tr("Terminal Here"), symbol: "terminal", to: lister) { [weak self] in self?.openTerminal() } }
             lister.addItem(hiddenItem())
-            add(tr("Refresh"), to: lister) { [weak self] in self?.model.reload() }
+            add(tr("Refresh"), symbol: "arrow.clockwise", to: lister) { [weak self] in self?.model.reload() }
             lister.addItem(.separator())
         } else {
             // Nothing under the pointer: selecting, finding and the folder's own commands.
             let select = submenu(tr("Select"))
-            add(tr("Select by Pattern…"), to: select) { [weak self] in self?.promptPattern(select: true) }
-            add(tr("Select by Attributes…"), to: select) { [weak self] in self?.promptSelectByAttributes() }
-            add(tr("Select All"), to: select) { [weak self] in self?.selectAllRows() }
-            add(tr("Invert Selection"), to: select) { [weak self] in self?.invertSelection() }
+            add(tr("Select by Pattern…"), symbol: "text.magnifyingglass", to: select) { [weak self] in self?.promptPattern(select: true) }
+            add(tr("Select by Attributes…"), symbol: "slider.horizontal.3", to: select) { [weak self] in self?.promptSelectByAttributes() }
+            add(tr("Select All"), symbol: "checkmark.square", to: select) { [weak self] in self?.selectAllRows() }
+            add(tr("Invert Selection"), symbol: "arrow.left.arrow.right", to: select) { [weak self] in self?.invertSelection() }
             attach(select, symbol: "checkmark.circle")
-            add(tr("Filter…")) { [weak self] in self?.promptFilter() }
-            if !model.filter.isEmpty { add(tr("Clear Filter (%@)", model.filter)) { [weak self] in self?.model.setFilter("") } }
-            if !isRemote { add(tr("Find…")) { [weak self] in self?.promptFind() } }
-            if !isRemote { add(tr("Find Duplicates…")) { [weak self] in self?.promptDuplicates() } }
-            if !isRemote { add(flatViewMenuTitle) { [weak self] in self?.toggleFlatView() } }
-            if !isRemote { add(tr("Calculate Folder Sizes")) { [weak self] in self?.calculateFolderSizes() } }
+            add(tr("Filter…"), symbol: "line.3.horizontal.decrease.circle") { [weak self] in self?.promptFilter() }
+            if !model.filter.isEmpty { add(tr("Clear Filter (%@)", model.filter), symbol: "xmark.circle") { [weak self] in self?.model.setFilter("") } }
+            if !isRemote { add(tr("Find…"), symbol: "magnifyingglass") { [weak self] in self?.promptFind() } }
+            if !isRemote { add(tr("Find Duplicates…"), symbol: "square.on.square") { [weak self] in self?.promptDuplicates() } }
+            if !isRemote { add(flatViewMenuTitle, symbol: "list.bullet.indent") { [weak self] in self?.toggleFlatView() } }
+            if !isRemote { add(tr("Calculate Folder Sizes"), symbol: "internaldrive") { [weak self] in self?.calculateFolderSizes() } }
             if ListerManager.shared.destinationController != nil {
-                add(tr("Compare with Destination")) { [weak self] in self?.compareWithDestination() }
-                if !isRemote { add(tr("Synchronize…")) { [weak self] in self?.promptSynchronize() } }
+                add(tr("Compare with Destination"), symbol: "arrow.left.arrow.right.circle") { [weak self] in self?.compareWithDestination() }
+                if !isRemote { add(tr("Synchronize…"), symbol: "arrow.triangle.2.circlepath.circle") { [weak self] in self?.promptSynchronize() } }
             }
             menu.addItem(.separator())
-            if !model.isInArchive { add(tr("New Folder…")) { [weak self] in self?.promptNewFolder() } }
-            if canPaste { add(tr("Paste")) { [weak self] in self?.pasteFiles() } }
-            if !isRemote, !model.isInArchive { add(tr("New Text File")) { [weak self] in self?.createTextFile() } }
-            if !isRemote { add(tr("Terminal Here")) { [weak self] in self?.openTerminal() } }
-            add(tr("Copy Folder Path")) { [weak self] in self.map { $0.copyPaths([$0.model.url]) } }
+            if !model.isInArchive { add(tr("New Folder…"), symbol: "folder.badge.plus") { [weak self] in self?.promptNewFolder() } }
+            if canPaste { add(tr("Paste"), symbol: "doc.on.clipboard") { [weak self] in self?.pasteFiles() } }
+            if !isRemote, !model.isInArchive { add(tr("New Text File"), symbol: "doc.badge.plus") { [weak self] in self?.createTextFile() } }
+            if !isRemote { add(tr("Terminal Here"), symbol: "terminal") { [weak self] in self?.openTerminal() } }
+            add(tr("Copy Folder Path"), symbol: "link") { [weak self] in self.map { $0.copyPaths([$0.model.url]) } }
             menu.addItem(hiddenItem())
-            add(tr("Refresh")) { [weak self] in self?.model.reload() }
+            add(tr("Refresh"), symbol: "arrow.clockwise") { [weak self] in self?.model.reload() }
             menu.addItem(.separator())
         }
 
         if !model.isVirtual && !isRemote && !model.isInArchive {
-            add(tr("Snapshot This Folder"), to: lister) { [weak self] in self?.snapshotFolder() }
-            if hasSnapshot { add(tr("Forget Snapshot"), to: lister) { [weak self] in self?.forgetSnapshot() } }
-            add(tr("Add to Dock…"), to: lister) { [weak self] in self?.addToDock() }
+            add(tr("Snapshot This Folder"), symbol: "camera", to: lister) { [weak self] in self?.snapshotFolder() }
+            if hasSnapshot { add(tr("Forget Snapshot"), symbol: "trash.slash", to: lister) { [weak self] in self?.forgetSnapshot() } }
+            add(tr("Add to Dock…"), symbol: "dock.rectangle", to: lister) { [weak self] in self?.addToDock() }
         }
-        addViewMenu(to: lister, make: make)         // inside This Lister: the first level of the menu stays short
-        add(treeMenuTitle, to: lister) { [weak self] in self?.toggleTree() }
-        add(tr("Duplicate Lister"), to: lister) { [weak self] in self?.duplicateLister() }
-        if Settings.listerTabs { add(tr("New Tab"), to: lister) { [weak self] in self?.newTab() } }
-        add(nameMenuTitle, to: lister) { [weak self] in self?.promptLabel() }
-        add(tr("Add Bookmark"), to: lister) { [weak self] in self?.addBookmark() }
+        addViewMenu(to: lister, make: { title, run in make(title, symbol: nil, run) })         // inside This Lister: the first level of the menu stays short
+        add(treeMenuTitle, symbol: "sidebar.left", to: lister) { [weak self] in self?.toggleTree() }
+        lister.addItem(syncItem())
+        add(tr("Duplicate Lister"), symbol: "macwindow.badge.plus", to: lister) { [weak self] in self?.duplicateLister() }
+        if Settings.listerTabs { add(tr("New Tab"), symbol: "plus.square.on.square", to: lister) { [weak self] in self?.newTab() } }
+        add(nameMenuTitle, symbol: "tag", to: lister) { [weak self] in self?.promptLabel() }
+        add(tr("Add Bookmark"), symbol: "bookmark", to: lister) { [weak self] in self?.addBookmark() }
         attach(lister, symbol: "macwindow")
         // no trailing separator
         if menu.items.last?.isSeparatorItem == true { menu.removeItem(at: menu.numberOfItems - 1) }
@@ -1703,7 +1756,7 @@ extension ListerViewController: NSMenuDelegate {
             let item = NSMenuItem(title: title, action: #selector(contextMenuItemChosen(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = MenuAction(run)
-            if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            if let symbol { Self.applyMenuImage(Self.menuSymbol(symbol), to: item) }
             (target ?? menu).addItem(item)
         }
         if !items.isEmpty {
@@ -1750,7 +1803,7 @@ extension ListerViewController: NSMenuDelegate {
         add(nameMenuTitle, to: lister) { [weak self] in self?.promptLabel() }
         let parent = NSMenuItem(title: lister.title, action: nil, keyEquivalent: "")
         parent.submenu = lister
-        parent.image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)
+        Self.applyMenuImage(Self.menuSymbol("macwindow"), to: parent)
         menu.addItem(parent)
     }
 
@@ -1917,7 +1970,7 @@ extension ListerViewController {
         let controller = windowController
 
         /// A submenu whose items run closures; `build` receives the submenu and an item adder.
-        func addSubmenu(_ title: String, to parent: NSMenu, _ build: (NSMenu, (String, Bool, @escaping () -> Void) -> Void) -> Void) {
+        func addSubmenu(_ title: String, symbol: String? = nil, to parent: NSMenu, _ build: (NSMenu, (String, Bool, @escaping () -> Void) -> Void) -> Void) {
             let sub = NSMenu(title: title)
             sub.autoenablesItems = false
             build(sub) { itemTitle, enabled, run in
@@ -1929,6 +1982,7 @@ extension ListerViewController {
             }
             let parentItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             parentItem.submenu = sub
+            if let symbol { Self.applyMenuImage(Self.menuSymbol(symbol), to: parentItem) }
             parent.addItem(parentItem)
         }
 
@@ -1938,14 +1992,15 @@ extension ListerViewController {
             sub.autoenablesItems = false
             return sub
         }
-        func attach(_ sub: NSMenu) {
+        func attach(_ sub: NSMenu, symbol: String? = nil) {
             let parentItem = NSMenuItem(title: sub.title, action: nil, keyEquivalent: "")
             parentItem.submenu = sub
+            if let symbol { Self.applyMenuImage(Self.menuSymbol(symbol), to: parentItem) }
             menu.addItem(parentItem)
         }
 
         @discardableResult
-        func add(_ title: String, to target: NSMenu? = nil, key: String = "", mask: NSEvent.ModifierFlags = [.command],
+        func add(_ title: String, symbol: String? = nil, to target: NSMenu? = nil, key: String = "", mask: NSEvent.ModifierFlags = [.command],
                  checked: Bool = false, enabled: Bool = true, _ run: @escaping () -> Void) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: #selector(contextMenuItemChosen(_:)), keyEquivalent: key)
             item.keyEquivalentModifierMask = mask
@@ -1953,15 +2008,16 @@ extension ListerViewController {
             item.representedObject = MenuAction(run)
             item.state = checked ? .on : .off
             item.isEnabled = enabled
+            if let symbol { Self.applyMenuImage(Self.menuSymbol(symbol), to: item) }
             (target ?? menu).addItem(item)
             return item
         }
 
         // moving around
-        add(tr("Parent"), enabled: model.canGoParent) { [weak self] in self?.model.goParent() }
-        add(tr("Back"), enabled: model.canGoBack) { [weak self] in self?.model.goBack() }
-        add(tr("Refresh")) { [weak self] in self?.model.reload() }
-        addSubmenu(tr("Bookmarks"), to: menu) { sub, addItem in
+        add(tr("Parent"), symbol: "arrow.up", enabled: model.canGoParent) { [weak self] in self?.model.goParent() }
+        add(tr("Back"), symbol: "chevron.left", enabled: model.canGoBack) { [weak self] in self?.model.goBack() }
+        add(tr("Refresh"), symbol: "arrow.clockwise") { [weak self] in self?.model.reload() }
+        addSubmenu(tr("Bookmarks"), symbol: "bookmark", to: menu) { sub, addItem in
             let bookmarks = BookmarkStore.shared.paths
             if bookmarks.isEmpty { addItem(tr("No bookmarks"), false) { } }
             for path in bookmarks {
@@ -1974,7 +2030,7 @@ extension ListerViewController {
                 BookmarkStore.shared.remove(BookmarkStore.key(for: self.model.url))
             }
         }
-        addSubmenu(tr("Recent Folders"), to: menu) { sub, addItem in
+        addSubmenu(tr("Recent Folders"), symbol: "clock", to: menu) { sub, addItem in
             let recent = PathHistory.shared.recent
             if recent.isEmpty { addItem(tr("No recent folders"), false) { } }
             for path in recent {
@@ -1988,51 +2044,56 @@ extension ListerViewController {
 
         // what the list shows, and looking for files
         let view = submenu(tr("View"))
-        add(tr("Show Hidden Files"), to: view, checked: model.showHidden) { [weak self] in self?.model.toggleHidden() }
-        add(model.filter.isEmpty ? tr("Filter…") : tr("Filter… (%@)", model.filter), to: view, key: "f") { [weak self] in self?.promptFilter() }
-        add(flatViewMenuTitle, to: view, enabled: !isRemote) { [weak self] in self?.toggleFlatView() }
-        add(treeMenuTitle, to: view) { [weak self] in self?.toggleTree() }
-        attach(view)
+        add(tr("Show Hidden Files"), symbol: model.showHidden ? "eye" : "eye.slash", to: view, checked: model.showHidden) { [weak self] in self?.model.toggleHidden() }
+        add(model.filter.isEmpty ? tr("Filter…") : tr("Filter… (%@)", model.filter), symbol: "line.3.horizontal.decrease.circle", to: view, key: "f") { [weak self] in self?.promptFilter() }
+        add(flatViewMenuTitle, symbol: "list.bullet.indent", to: view, enabled: !isRemote) { [weak self] in self?.toggleFlatView() }
+        add(treeMenuTitle, symbol: "sidebar.left", to: view) { [weak self] in self?.toggleTree() }
+        attach(view, symbol: "eye")
         let search = submenu(tr("Search"))
-        add(tr("Find…"), to: search, key: "f", mask: [.command, .shift]) { [weak self] in self?.promptFind() }
-        add(tr("Find Duplicates…"), to: search, enabled: !isRemote) { [weak self] in self?.promptDuplicates() }
-        attach(search)
+        add(tr("Find…"), symbol: "magnifyingglass", to: search, key: "f", mask: [.command, .shift]) { [weak self] in self?.promptFind() }
+        add(tr("Find Duplicates…"), symbol: "square.on.square", to: search, enabled: !isRemote) { [weak self] in self?.promptDuplicates() }
+        attach(search, symbol: "magnifyingglass")
         let roles = submenu(tr("Source and Destination"))
-        add(tr("Set as Source"), to: roles, checked: model.role == .source) { [weak self] in self?.toggleRole(.source) }
-        add(tr("Set as Destination"), to: roles, checked: model.role == .destination) { [weak self] in self?.toggleRole(.destination) }
-        add(model.roleLocked ? tr("Unlock Role") : tr("Lock Role"), to: roles, enabled: model.role != .none) {
+        add(tr("Set as Source"), symbol: "arrow.right.circle", to: roles, checked: model.role == .source) { [weak self] in self?.toggleRole(.source) }
+        add(tr("Set as Destination"), symbol: "arrow.left.circle", to: roles, checked: model.role == .destination) { [weak self] in self?.toggleRole(.destination) }
+        add(model.roleLocked ? tr("Unlock Role") : tr("Lock Role"), symbol: model.roleLocked ? "lock.open" : "lock", to: roles, enabled: model.role != .none) {
             if let controller { manager.toggleRoleLock(for: controller) }
         }
-        add(tr("Swap Source and Destination"), to: roles, enabled: manager.sourceController != nil || manager.destinationController != nil) {
+        add(tr("Swap Source and Destination"), symbol: "arrow.left.arrow.right", to: roles, enabled: manager.sourceController != nil || manager.destinationController != nil) {
             manager.swapRoles()
         }
-        attach(roles)
+        roles.addItem(.separator())
+        add(tr("Synchronize Browsing"), symbol: "arrow.triangle.2.circlepath", to: roles, checked: model.syncBrowsing) { [weak self] in
+            guard let self, let controller = self.windowController else { return }
+            manager.toggleSyncBrowsing(for: controller)
+        }
+        attach(roles, symbol: "arrow.left.arrow.right.circle")
         menu.addItem(.separator())
 
         // history and tools
-        add(OperationLog.shared.undoMenuTitle, key: "z", enabled: OperationLog.shared.lastUndoable != nil) { [weak self] in self?.undoLastOperation() }
-        add(tr("Operation Log…")) { OperationLogWindow.show() }
-        add(tr("Connect to Server…"), key: "k") { [weak self] in self?.connectToServer() }
-        if isRemote { add(tr("Disconnect from %@", RemoteURL.serverLabel(of: model.url))) { [weak self] in self?.disconnectCurrent() } }
-        add(tr("Terminal Here"), enabled: !isRemote) { [weak self] in self?.openTerminal() }
+        add(OperationLog.shared.undoMenuTitle, symbol: "arrow.uturn.backward", key: "z", enabled: OperationLog.shared.lastUndoable != nil) { [weak self] in self?.undoLastOperation() }
+        add(tr("Operation Log…"), symbol: "list.bullet.rectangle") { OperationLogWindow.show() }
+        add(tr("Connect to Server…"), symbol: "network", key: "k") { [weak self] in self?.connectToServer() }
+        if isRemote { add(tr("Disconnect from %@", RemoteURL.serverLabel(of: model.url)), symbol: "eject") { [weak self] in self?.disconnectCurrent() } }
+        add(tr("Terminal Here"), symbol: "terminal", enabled: !isRemote) { [weak self] in self?.openTerminal() }
         menu.addItem(.separator())
 
         // this lister, and all of them
         let lister = submenu(tr("Lister"))
-        add(tr("Duplicate Lister"), to: lister, key: "d", mask: [.command, .option]) { [weak self] in self?.duplicateLister() }
-        add(nameMenuTitle, to: lister) { [weak self] in self?.promptLabel() }
-        add(tr("Go to Folder…"), to: lister, key: "g", mask: [.command, .shift]) { [weak self] in self?.model.editingPath = true }
-        add(tr("New Lister"), to: lister) {
+        add(tr("Duplicate Lister"), symbol: "macwindow.badge.plus", to: lister, key: "d", mask: [.command, .option]) { [weak self] in self?.duplicateLister() }
+        add(nameMenuTitle, symbol: "tag", to: lister) { [weak self] in self?.promptLabel() }
+        add(tr("Go to Folder…"), symbol: "folder", to: lister, key: "g", mask: [.command, .shift]) { [weak self] in self?.model.editingPath = true }
+        add(tr("New Lister"), symbol: "plus.rectangle", to: lister) {
             manager.openLister(directory: Settings.startDirectory, anchor: .cascade(from: controller?.window))
         }
-        add(tr("New Two-Panel Window"), to: lister, key: "n", mask: [.command, .option]) {
+        add(tr("New Two-Panel Window"), symbol: "rectangle.split.2x1", to: lister, key: "n", mask: [.command, .option]) {
             manager.openDual(left: Settings.startDirectory, anchor: .cascade(from: controller?.window))
         }
         if controller?.isPane == true {
-            add(tr("Split into Two Listers"), to: lister) { [weak self] in self?.splitTwoPanel() }
-            add(tr("Collapse to Single Lister (Keep SRC)"), to: lister) { [weak self] in self?.collapseToSinglePanel() }
+            add(tr("Split into Two Listers"), symbol: "rectangle.on.rectangle", to: lister) { [weak self] in self?.splitTwoPanel() }
+            add(tr("Collapse to Single Lister (Keep SRC)"), symbol: "rectangle", to: lister) { [weak self] in self?.collapseToSinglePanel() }
         } else {
-            add(tr("Expand into Two-Panel Window"), to: lister) { if let controller { manager.expandToTwoPanel(controller) } }
+            add(tr("Expand into Two-Panel Window"), symbol: "rectangle.split.2x1", to: lister) { if let controller { manager.expandToTwoPanel(controller) } }
             // which lister it joins with: the usual partner (the destination of a source…) first, the others below
             let candidates = controller.map { manager.joinCandidates(for: $0) } ?? []
             let join = submenu(tr("Join into Two-Panel Window With"))
@@ -2042,52 +2103,54 @@ extension ListerViewController {
                 add(partner.menuTitle, to: join) { if let controller { manager.joinIntoTwoPanel(controller, with: partner) } }
             }
             let joinItem = NSMenuItem(title: join.title, action: nil, keyEquivalent: "")
+            Self.applyMenuImage(Self.menuSymbol("rectangle.split.2x1.fill"), to: joinItem)
             joinItem.submenu = join
             lister.addItem(joinItem)
         }
-        add(tr("Lister Title…"), to: lister) { TitleFormatWindow.show() }
-        add(tr("Snapshot This Folder"), to: lister, enabled: !isRemote && !model.isVirtual && !model.isInArchive) { [weak self] in self?.snapshotFolder() }
-        if hasSnapshot { add(tr("Forget Snapshot"), to: lister) { [weak self] in self?.forgetSnapshot() } }
-        add(tr("Add to Dock…"), to: lister, enabled: canAddToDock) { [weak self] in self?.addToDock() }
-        add(tr("Keyboard Shortcuts…"), to: lister) { ShortcutsWindowController.shared.show() }
-        attach(lister)
+        add(tr("Lister Title…"), symbol: "textformat", to: lister) { TitleFormatWindow.show() }
+        add(tr("Snapshot This Folder"), symbol: "camera", to: lister, enabled: !isRemote && !model.isVirtual && !model.isInArchive) { [weak self] in self?.snapshotFolder() }
+        if hasSnapshot { add(tr("Forget Snapshot"), symbol: "trash.slash", to: lister) { [weak self] in self?.forgetSnapshot() } }
+        add(tr("Add to Dock…"), symbol: "dock.rectangle", to: lister, enabled: canAddToDock) { [weak self] in self?.addToDock() }
+        add(tr("Keyboard Shortcuts…"), symbol: "keyboard", to: lister) { ShortcutsWindowController.shared.show() }
+        attach(lister, symbol: "macwindow")
         let tabCount = controller.map { manager.tabs(of: $0).count } ?? 1
         let isPane = controller?.isPane == true
         if Settings.listerTabs, !isPane {          // a two-panel window takes no tabs
             let tabs = submenu(tr("Tabs"))
-            add(tr("New Tab"), to: tabs, key: "t") { [weak self] in self?.newTab() }
-            add(model.label.isEmpty ? tr("Name This Tab…") : tr("Rename This Tab…"), to: tabs) { [weak self] in self?.promptLabel() }
+            add(tr("New Tab"), symbol: "plus.square.on.square", to: tabs, key: "t") { [weak self] in self?.newTab() }
+            add(model.label.isEmpty ? tr("Name This Tab…") : tr("Rename This Tab…"), symbol: "tag", to: tabs) { [weak self] in self?.promptLabel() }
             tabs.addItem(.separator())
-            add(tr("Next Tab"), to: tabs, key: "\t", mask: [.control], enabled: tabCount > 1) { [weak self] in self?.selectNeighbourTab(forward: true) }
-            add(tr("Previous Tab"), to: tabs, key: "\t", mask: [.control, .shift], enabled: tabCount > 1) { [weak self] in self?.selectNeighbourTab(forward: false) }
+            add(tr("Next Tab"), symbol: "chevron.right.square", to: tabs, key: "\t", mask: [.control], enabled: tabCount > 1) { [weak self] in self?.selectNeighbourTab(forward: true) }
+            add(tr("Previous Tab"), symbol: "chevron.left.square", to: tabs, key: "\t", mask: [.control, .shift], enabled: tabCount > 1) { [weak self] in self?.selectNeighbourTab(forward: false) }
             tabs.addItem(.separator())
-            add(tr("Move Tab to New Lister"), to: tabs, enabled: tabCount > 1) {
+            add(tr("Move Tab to New Lister"), symbol: "macwindow.on.rectangle", to: tabs, enabled: tabCount > 1) {
                 if let controller { manager.moveTabToNewLister(controller) }
             }
-            add(tr("Merge All Listers into Tabs"), to: tabs, enabled: manager.openCount > tabCount) {
+            add(tr("Merge All Listers into Tabs"), symbol: "square.stack", to: tabs, enabled: manager.openCount > tabCount) {
                 if let controller { manager.mergeAllListers(into: controller) }
             }
-            add(tr("Close Other Tabs"), to: tabs, enabled: tabCount > 1) {
+            add(tr("Close Other Tabs"), symbol: "xmark.square", to: tabs, enabled: tabCount > 1) {
                 if let controller { manager.closeOtherTabs(than: controller) }
             }
-            attach(tabs)
+            attach(tabs, symbol: "rectangle.stack")
         }
         let all = submenu(tr("All Listers"))
-        add(tr("Bring All Listers to Front"), to: all, enabled: manager.openCount > 1) { manager.bringAllToFront() }
-        add(tr("Move All Listers to This Desktop"), to: all) { manager.gatherOnThisDesktop() }
-        add(tr("Close All Listers"), to: all, enabled: manager.openCount > 1) { manager.closeAll() }
+        add(tr("Bring All Listers to Front"), symbol: "rectangle.on.rectangle", to: all, enabled: manager.openCount > 1) { manager.bringAllToFront() }
+        add(tr("Move All Listers to This Desktop"), symbol: "macwindow.on.rectangle", to: all) { manager.gatherOnThisDesktop() }
+        add(tr("Close All Listers"), symbol: "xmark.rectangle", to: all, enabled: manager.openCount > 1) { manager.closeAll() }
         all.addItem(.separator())
-        add(tr("Save Layout"), to: all) { LayoutStore.save(from: manager) }
-        add(tr("Restore Layout"), to: all) { LayoutStore.restore(into: manager) }
+        add(tr("Save Layout"), symbol: "square.and.arrow.down", to: all) { LayoutStore.save(from: manager) }
+        add(tr("Restore Layout"), symbol: "square.and.arrow.up", to: all) { LayoutStore.restore(into: manager) }
         all.addItem(.separator())
         let workspaces = submenu(tr("Workspaces"))
         WorkspaceActions.shared.populate(workspaces)
         let workspacesItem = NSMenuItem(title: workspaces.title, action: nil, keyEquivalent: "")
+        Self.applyMenuImage(Self.menuSymbol("square.grid.2x2"), to: workspacesItem)
         workspacesItem.submenu = workspaces
         all.addItem(workspacesItem)
-        attach(all)
+        attach(all, symbol: "rectangle.on.rectangle")
         let closeTitle = isPane ? tr("Close Two-Panel Window") : tabCount > 1 ? tr("Close Tab") : tr("Close Lister")
-        add(closeTitle, key: "w") { [weak self] in self?.view.window?.performClose(nil) }
+        add(closeTitle, symbol: "xmark.circle", key: "w") { [weak self] in self?.view.window?.performClose(nil) }
         return menu
     }
 }
@@ -2108,7 +2171,7 @@ extension ListerViewController {
             item.representedObject = MenuAction(run)
             if let appURL, let icon = NSWorkspace.shared.icon(forFile: appURL.path).copy() as? NSImage {
                 icon.size = NSSize(width: 16, height: 16)
-                item.image = icon
+                Self.applyMenuImage(icon, to: item)
             }
             (submenu ?? sub).addItem(item)
         }
@@ -2171,7 +2234,7 @@ extension ListerViewController {
             if step.action == .app, let spec = step.app, let app = Self.applicationURL(spec),
                let icon = NSWorkspace.shared.icon(forFile: app.path).copy() as? NSImage {
                 icon.size = NSSize(width: 16, height: 16)
-                item.image = icon
+                Self.applyMenuImage(icon, to: item)
             }
             target.addItem(item)
         }

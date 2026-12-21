@@ -52,6 +52,8 @@ enum ListerAction: String, Codable, CaseIterable, Identifiable {
     case expandToTwoPanel
     /// Turns a two-panel window back into a single lister, keeping the SRC (or active) pane.
     case collapseToSinglePanel
+    /// Toggles synchronized browsing between two panes or SRC/DST listers.
+    case toggleSyncBrowsing
     /// Shows the files as icons, or as a list again.
     case toggleIconView
     /// A menu under the button to choose what the files are grouped by (Finder's Group By).
@@ -319,6 +321,7 @@ extension ListerAction {
         case .splitTwoPanel: return "rectangle.on.rectangle"
         case .expandToTwoPanel: return "rectangle.split.2x1"
         case .collapseToSinglePanel: return "rectangle"
+        case .toggleSyncBrowsing: return "arrow.triangle.2.circlepath"
         case .separator: return "minus"
         }
     }
@@ -355,7 +358,7 @@ extension ListerAction {
         case .newLister, .duplicateLister, .setSource, .setDestination, .swapSourceDestination, .toggleRoleLock, .nameLister,
              .nextLister, .previousLister, .bringAllToFront, .gatherListers,
              .newTab, .nextTab, .previousTab, .moveTabToNewLister, .mergeListers,
-             .newTwoPanel, .joinTwoPanel, .splitTwoPanel, .expandToTwoPanel, .collapseToSinglePanel:
+             .newTwoPanel, .joinTwoPanel, .splitTwoPanel, .expandToTwoPanel, .collapseToSinglePanel, .toggleSyncBrowsing:
             return .listers
         case .terminalHere, .shell, .separator:
             return .other

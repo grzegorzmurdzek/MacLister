@@ -58,6 +58,9 @@ final class ListerModel: ObservableObject {
     @Published private(set) var url: URL
     @Published private(set) var items: [FileItem] = []
     @Published var errorMessage: String?
+    @Published var syncBrowsing = false
+    /// Called after a successful navigation with `(oldURL, newURL)` (used for synchronized browsing).
+    var onNavigate: ((URL, URL) -> Void)?
     @Published var statusMessage: String?      // transient info, e.g. "Copying 3 items…"
     @Published var progress: TransferStatus?   // running copy / move: progress bar with a Cancel button
     /// Optional name and colour the user gave this lister ("NAS", "Backup" …).
@@ -367,6 +370,7 @@ final class ListerModel: ObservableObject {
         applyFolderSort(for: target)
         applyFolderView(for: target)
         applyFolderGroup(for: target)
+        let previousURL = url
         do {
             let listing = Self.sorted(try list(target), by: sortKey, ascending: ascending, grouping: Self.grouping(groupKey, for: target))
             if recordHistory, target != url { backStack.append(url) }
@@ -376,6 +380,7 @@ final class ListerModel: ObservableObject {
             errorMessage = nil
             if !isInArchive { PathHistory.shared.add(target) }
             watchCurrentFolder()
+            if previousURL != target { onNavigate?(previousURL, target) }
             return true
         } catch {
             (sortKey, ascending, sortBeforeVirtual) = sortBefore          // we stay where we were, so does the sort order
@@ -383,6 +388,35 @@ final class ListerModel: ObservableObject {
             errorMessage = error.localizedDescription
             return false
         }
+    }
+
+    /// Computes the matching target folder for synchronized browsing when a paired lister moves
+    /// from `oldURL` to `newURL`. Returns `nil` if the relative target does not exist as a folder.
+    static func synchronizedTarget(from oldURL: URL, to newURL: URL, otherURL: URL) -> URL? {
+        guard oldURL.isFileURL, newURL.isFileURL, otherURL.isFileURL else { return nil }
+        let oldParts = oldURL.standardizedFileURL.pathComponents
+        let newParts = newURL.standardizedFileURL.pathComponents
+        var common = 0
+        while common < oldParts.count && common < newParts.count && oldParts[common] == newParts[common] {
+            common += 1
+        }
+        guard common < oldParts.count || common < newParts.count else { return nil }
+        let upCount = oldParts.count - common
+        let downParts = newParts[common...]
+        let otherStd = otherURL.standardizedFileURL
+        guard upCount < otherStd.pathComponents.count else { return nil }
+        var target = otherStd
+        for _ in 0..<upCount {
+            target = target.deletingLastPathComponent()
+        }
+        for part in downParts {
+            target = target.appendingPathComponent(part, isDirectory: true)
+        }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isDir), isDir.boolValue else {
+            return nil
+        }
+        return target.standardizedFileURL
     }
 
     // MARK: Servers

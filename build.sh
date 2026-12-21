@@ -23,7 +23,12 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # app as one made for macOS 13: old title bar, flat tab bar. Record the SDK that was really used, so the listers get
 # the current look, the same as Finder (it has no effect on older macOS versions).
 MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Support/Info.plist)"
-xcrun vtool -set-build-version macos "$MIN_OS" "$(xcrun --show-sdk-version)" -replace \
+SDK_OS="$(xcrun --sdk macosx --show-sdk-version)"
+if [ -z "$SDK_OS" ]; then
+    echo "error: could not determine macOS SDK version" >&2
+    exit 1
+fi
+xcrun vtool -set-build-version macos "$MIN_OS" "$SDK_OS" -replace \
     -output "$APP/Contents/MacOS/MacLister" "$BIN"
 cp Support/Info.plist "$APP/Contents/Info.plist"
 cp Support/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

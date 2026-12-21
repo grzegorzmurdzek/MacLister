@@ -101,6 +101,7 @@ private struct ListersSettingsView: View {
     @AppStorage("springLoadedFolders") private var springLoaded = true
     @AppStorage("newWindowStyle") private var windowStyle = NewWindowStyle.lister.rawValue
     @AppStorage("defaultDropAction") private var defaultDropAction = DropAction.finder.rawValue
+    @AppStorage("navigationKeyMode") private var navigationKeyMode = NavigationKeyMode.windows.rawValue
     @AppStorage("showIconPreviews") private var showIconPreviews = true
 
     var body: some View {
@@ -135,6 +136,9 @@ private struct ListersSettingsView: View {
                     }
             }
             Section("Customize") {
+                Picker("Keyboard mode", selection: $navigationKeyMode) {
+                    ForEach(NavigationKeyMode.allCases, id: \.rawValue) { Text($0.menuTitle).tag($0.rawValue) }
+                }
                 LabeledContent("Window & keys") {
                     HStack {
                         Button("Lister Title…") { TitleFormatWindow.show() }
@@ -188,6 +192,7 @@ private struct ButtonsSettingsView: View {
     @AppStorage("showButtonLabels") private var labels = false
     @AppStorage("showButtonMenuArrows") private var menuArrows = false
     @AppStorage("showGroupButton") private var showGroupButton = false
+    @AppStorage("showSyncButton") private var showSyncButton = false
     @AppStorage("buttonMenuDirection") private var menuDirection = ButtonMenuDirection.automatic.rawValue
     @State private var confirmReset = false
     @AppStorage("terminalBundleID") private var terminal = "com.apple.Terminal"
@@ -222,6 +227,7 @@ private struct ButtonsSettingsView: View {
         Form {
             Section("Path bar") {
                 Toggle("Show a Group By button next to the icons / list switch", isOn: $showGroupButton)
+                Toggle("Show a Synchronize Browsing button next to SRC / DST", isOn: $showSyncButton)
             }
             Section("Button bar") {
                 Picker("Position", selection: $position) {

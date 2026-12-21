@@ -263,6 +263,29 @@ enum SelfTestDual {
                   "collapse keeps the SRC pane with its folder and role")
             singleAfter.window?.performClose(nil)
         }
+        later(0.4) {
+            // 12. Synchronized browsing mirrors folder navigation when a matching subfolder exists.
+            let subA = dirA.appendingPathComponent("syncsub")
+            let subB = dirB.appendingPathComponent("syncsub")
+            let onlyA = dirA.appendingPathComponent("synconly")
+            try? fm.createDirectory(at: subA, withIntermediateDirectories: true)
+            try? fm.createDirectory(at: subB, withIntermediateDirectories: true)
+            try? fm.createDirectory(at: onlyA, withIntermediateDirectories: true)
+            let dualSync = manager.openDual(left: dirA, right: dirB, anchor: .origin(NSPoint(x: 120, y: 220)))
+            dualSync.setSyncBrowsing(true)
+            check(dualSync.syncBrowsing && dualSync.leftPane.model.syncBrowsing && dualSync.rightPane.model.syncBrowsing,
+                  "sync browsing flag propagates to both panes")
+            dualSync.leftPane.model.navigate(to: subA)
+            check(dualSync.rightPane.model.url.standardizedFileURL == subB.standardizedFileURL,
+                  "sync browsing mirrors subfolder navigation into the paired pane")
+            dualSync.leftPane.model.goParent()
+            check(dualSync.rightPane.model.url.standardizedFileURL == dirB.standardizedFileURL,
+                  "sync browsing mirrors parent navigation back to dirB")
+            dualSync.leftPane.model.navigate(to: onlyA)
+            check(dualSync.rightPane.model.url.standardizedFileURL == dirB.standardizedFileURL,
+                  "sync browsing leaves paired pane unchanged when subfolder is missing")
+            dualSync.window?.performClose(nil)
+        }
 
         runSteps {
             UserDefaults.standard.set(styleBefore, forKey: "newWindowStyle")      // nil removes it

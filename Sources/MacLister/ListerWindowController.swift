@@ -593,6 +593,14 @@ final class ListerManager {
         progressSubscriptions[ObjectIdentifier(controller)] = controller.model.$progress.sink { [weak self] _ in
             DispatchQueue.main.async { self?.onProgressChange?() }
         }
+        controller.model.onNavigate = { [weak self, weak controller] oldURL, newURL in
+            guard let controller else { return }
+            if let dual = controller.dualHost {
+                dual.syncNavigation(from: controller, oldURL: oldURL, newURL: newURL)
+            } else {
+                self?.syncNavigation(from: controller, oldURL: oldURL, newURL: newURL)
+            }
+        }
     }
 
     // MARK: Tabs
@@ -791,6 +799,39 @@ final class ListerManager {
 
     var sourceController: ListerWindowController? { controllers.first { $0.model.role == .source } }
     var destinationController: ListerWindowController? { controllers.first { $0.model.role == .destination } }
+
+    private var syncBrowsing = false
+    private var isSyncingNavigation = false
+
+    func toggleSyncBrowsing(for controller: ListerWindowController) {
+        if let dual = controller.dualHost {
+            let next = !dual.syncBrowsing
+            dual.setSyncBrowsing(next)
+            controller.model.flash(next ? tr("Synchronized browsing enabled") : tr("Synchronized browsing disabled"))
+            return
+        }
+        syncBrowsing.toggle()
+        for c in controllers where !c.isPane {
+            c.model.syncBrowsing = syncBrowsing && (c.model.role == .source || c.model.role == .destination || c === controller)
+        }
+        controller.model.flash(syncBrowsing ? tr("Synchronized browsing enabled") : tr("Synchronized browsing disabled"))
+    }
+
+    func syncNavigation(from controller: ListerWindowController, oldURL: URL, newURL: URL) {
+        guard syncBrowsing, !isSyncingNavigation, !controller.isPane else { return }
+        let partner: ListerWindowController?
+        switch controller.model.role {
+        case .source: partner = destinationController
+        case .destination: partner = sourceController
+        case .none: return
+        }
+        guard let other = partner, other !== controller, !other.isPane else { return }
+        guard let target = ListerModel.synchronizedTarget(from: oldURL, to: newURL, otherURL: other.model.url) else { return }
+        guard target != other.model.url.standardizedFileURL else { return }
+        isSyncingNavigation = true
+        defer { isSyncingNavigation = false }
+        other.model.navigate(to: target)
+    }
 
     /// One source and one destination at most; pressing the active role again clears it.
     func toggleRole(_ role: ListerRole, for controller: ListerWindowController) {

@@ -1223,3 +1223,17 @@
 "Extract Here" = "Rozpakuj tutaj";
 "These entries are shown in the popup menu when Drag & Drop uses Show action menu for files of this type." = "Te pozycje są pokazywane w menu podręcznym, gdy dla plików tego typu ustawiono Pokaż menu akcji.";
 "“%@” above also fits %@ and overrides Drag & Drop: it wins for those files." = "„%@” powyżej pasuje też do %@ i nadpisuje Przeciągnij i upuść: to ono decyduje dla tych plików.";
+"Keyboard mode" = "Tryb klawiatury";
+"Windows / Classic (Enter opens, Backspace goes up, F2 renames)" = "Windows / Klasyczny (Enter otwiera, Backspace w górę, F2 zmienia nazwę)";
+"Mac native (Return renames, ⌘↓ opens, ⌘↑ goes up)" = "Natywny Mac (Return zmienia nazwę, ⌘↓ otwiera, ⌘↑ w górę)";
+"Delete “%@” permanently?" = "Trwale usunąć „%@”?";
+"Delete %d items permanently?" = "Trwale usunąć elementy (%d)?";
+"Items on network shares are deleted immediately and cannot be undone." = "Elementy na udziałach sieciowych są usuwane od razu i operacji nie można cofnąć.";
+"Deleted permanently" = "Usunięto trwale";
+"Synchronized browsing enabled" = "Synchronizacja przeglądania włączona";
+"Synchronized browsing disabled" = "Synchronizacja przeglądania wyłączona";
+"Synchronized browsing is ON (click to turn off)" = "Synchronizacja przeglądania jest WŁĄCZONA (kliknij, aby wyłączyć)";
+"Synchronized browsing (follow folder navigation in the other pane / lister)" = "Synchronizacja przeglądania (podążaj za nawigacją w drugim panelu / listerze)";
+"Synchronize folder navigation with the paired pane or lister" = "Synchronizuj nawigację po folderach z drugim panelem lub listerem";
+"Show a Synchronize Browsing button next to SRC / DST" = "Pokaż przycisk synchronizacji przeglądania obok SRC / DST";
+"Synchronize Browsing" = "Synchronizacja przeglądania";

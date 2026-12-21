@@ -115,7 +115,7 @@ extension ListerViewController {
         item.target = self
         item.representedObject = ClosureBox(run)
         item.isEnabled = enabled
-        if let name { item.image = symbol(name) }
+        if let name { ListerViewController.applyMenuImage(symbol(name), to: item) }
         menu.addItem(item)
         return item
     }
@@ -127,7 +127,8 @@ extension ListerViewController {
         FinderMenuState.sharePicker = picker
         let item = picker.standardShareMenuItem
         item.title = tr("Share")
-        if item.image == nil { item.image = symbol("square.and.arrow.up") }
+        if item.image == nil { ListerViewController.applyMenuImage(symbol("square.and.arrow.up"), to: item) }
+        else { ListerViewController.applyMenuImage(item.image, to: item) }
         menu.addItem(item)
     }
 
@@ -161,7 +162,7 @@ extension ListerViewController {
             addFinderItem(tr("Rotate Right"), to: sub, symbol: "rotate.right") { [weak self] in self?.rotateImages(urls, degrees: 90) }
             addFinderItem(tr("Create PDF"), to: sub, symbol: "doc.richtext") { [weak self] in self?.createPDFs(urls) }
             let convert = NSMenuItem(title: tr("Convert Image"), action: nil, keyEquivalent: "")
-            convert.image = symbol("photo.on.rectangle")
+            ListerViewController.applyMenuImage(symbol("photo.on.rectangle"), to: convert)
             let formats = NSMenu(title: convert.title)
             for format in QuickActions.formats {
                 addFinderItem(format.title, to: formats) { [weak self] in self?.convertImages(urls, to: format) }
@@ -180,7 +181,7 @@ extension ListerViewController {
         if sub.numberOfItems == 0 { addFinderItem(tr("No Quick Actions for this selection"), to: sub, enabled: false) { } }
 
         let parent = NSMenuItem(title: tr("Quick Actions"), action: nil, keyEquivalent: "")
-        parent.image = symbol("gearshape")
+        ListerViewController.applyMenuImage(symbol("gearshape"), to: parent)
         parent.submenu = sub
         menu.addItem(parent)
     }

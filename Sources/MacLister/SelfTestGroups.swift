@@ -75,8 +75,8 @@ enum SelfTestGroups {
               "kind groups by the kind's name")
 
         // 2. Sorting with groups keeps each group together and sorts inside it; the layout finds the runs.
-        let mixed = [item("b.txt", modified: day(2025, 1, 1)), item("a.txt", modified: day(2026, 11, 22, hour: 2)), item("c.txt", modified: day(2025, 2, 1)),
-                     item("d.txt", modified: day(2026, 11, 22, hour: 3)), item("Folder", directory: true, modified: day(2026, 11, 22, hour: 4))]
+        let mixed = [item("b.txt", modified: day(2025, 1, 1)), item("a.txt", modified: Date()), item("c.txt", modified: day(2025, 2, 1)),
+                     item("d.txt", modified: Date()), item("Folder", directory: true, modified: Date())]
         let sorted = ListerModel.sorted(mixed, by: .name, ascending: true, foldersFirst: true, grouping: .modified)
         let layout = Grouping.layout(of: sorted, by: .modified)
         check(layout.count == 2 && layout.map { $0.range.count } == [3, 2] && layout.first?.title == tr("Today") && layout.last?.title == "2025",

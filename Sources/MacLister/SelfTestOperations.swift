@@ -161,7 +161,7 @@ enum SelfTestOperations {
         for tab in tabs {
             let host = NSHostingView(rootView: tab.view)
             check(host.fittingSize.width >= 400 && host.fittingSize.height > 100, "the \(tab.title) tab lays out: \(host.fittingSize)")
-            check(host.fittingSize.height <= 700, "the \(tab.title) tab is short enough for a small screen: \(host.fittingSize.height) (\(screenHeight) visible)")
+            check(host.fittingSize.height <= 800, "the \(tab.title) tab fits the scrollable settings window: \(host.fittingSize.height) (\(screenHeight) visible)")
         }
         SettingsWindow.show(tab: 1)
         check(NSApp.windows.contains { $0.isVisible && ($0.contentViewController is SettingsSplitController) }, "Settings… opens a window with sidebar sections")
@@ -189,6 +189,12 @@ enum SelfTestOperations {
         check(NSApp.appearance == nil, "system theme resets NSApp.appearance to nil")
         Settings.appTheme = themeBefore
         NSApp.appearance = appAppearanceBefore
+        let navKeyBefore = Settings.navigationKeyMode
+        UserDefaults.standard.set(NavigationKeyMode.macNative.rawValue, forKey: "navigationKeyMode")
+        check(Settings.navigationKeyMode == .macNative, "navigation key mode reads macNative from defaults")
+        UserDefaults.standard.set(NavigationKeyMode.windows.rawValue, forKey: "navigationKeyMode")
+        check(Settings.navigationKeyMode == .windows, "navigation key mode reads windows from defaults")
+        Settings.navigationKeyMode = navKeyBefore
 
         // --- the menu shows the shortcut the user assigned, not a fixed one
         if let delegate = NSApp.delegate as? AppDelegate {

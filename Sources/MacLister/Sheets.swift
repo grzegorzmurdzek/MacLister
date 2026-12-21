@@ -7,10 +7,14 @@ import UniformTypeIdentifiers
 /// Shows a SwiftUI view as a sheet on a window. The closure given to `content` ends the sheet.
 final class SheetPresenter {
     private var panel: NSPanel?
+    private var keyMonitor: Any?
 
-    func present<V: View>(on window: NSWindow, size: NSSize, content: (@escaping () -> Void) -> V) {
+    func present<V: View>(on window: NSWindow, size: NSSize,
+                          closeOnEscapeOrSpace: Bool = false,
+                          content: (@escaping () -> Void) -> V) {
         // The closure keeps `self` alive while the sheet is open; closing clears `panel` and breaks the cycle.
         let close: () -> Void = { [self] in
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
             if let panel { window.endSheet(panel) }
             panel = nil
         }
@@ -21,6 +25,18 @@ final class SheetPresenter {
         let needed = host.view.fittingSize
         panel.setContentSize(NSSize(width: max(size.width, needed.width), height: max(size.height, needed.height)))
         self.panel = panel
+        if closeOnEscapeOrSpace {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak panel] event in
+                guard let panel, event.window === panel else { return event }
+                let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad])
+                guard mods.isEmpty else { return event }
+                if event.keyCode == 53 || event.keyCode == 49 {
+                    close()
+                    return nil
+                }
+                return event
+            }
+        }
         window.beginSheet(panel)
     }
 }

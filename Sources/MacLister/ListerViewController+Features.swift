@@ -174,7 +174,8 @@ extension ListerViewController {
         let files = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
         let openWith = files.count == urls.count && !model.isInArchive && !model.isVirtual ? InfoOpenWith.make(for: urls) : nil
         let icon = urls.count == 1 ? NSWorkspace.shared.icon(forFile: urls[0].path) : NSImage(named: NSImage.multipleDocumentsName)
-        SheetPresenter().present(on: window, size: NSSize(width: 480, height: openWith == nil ? 280 : 340)) { close in
+        SheetPresenter().present(on: window, size: NSSize(width: 480, height: openWith == nil ? 280 : 340),
+                                 closeOnEscapeOrSpace: true) { close in
             InfoView(title: info.title, text: info.body, icon: icon, openWith: openWith, canChecksum: !files.isEmpty,
                      onChecksums: { [weak self] in
                          close()

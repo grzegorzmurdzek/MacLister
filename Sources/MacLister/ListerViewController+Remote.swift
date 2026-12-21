@@ -262,7 +262,9 @@ extension ListerViewController {
         alert.informativeText = tr("This cannot be undone: a server has no Trash. Folders are deleted with everything inside.")
         let delete = alert.addButton(withTitle: tr("Delete"))
         delete.hasDestructiveAction = true
-        alert.addButton(withTitle: tr("Cancel"))
+        delete.keyEquivalent = "\r"
+        let cancel = alert.addButton(withTitle: tr("Cancel"))
+        cancel.keyEquivalent = "\u{1b}"
         alert.beginSheetModal(for: window) { [weak self] response in
             if response == .alertFirstButtonReturn { self?.remoteDelete(items) }
         }

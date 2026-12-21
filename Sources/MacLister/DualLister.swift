@@ -16,6 +16,9 @@ final class DualListerWindowController: NSWindowController, NSWindowDelegate {
     private var isClosed = false
     /// Set while the window closes because its panes go on as listers of their own (Split into Two Listers).
     private var isSplitting = false
+    /// When enabled, navigating in one pane attempts to follow the same relative path in the other pane.
+    private(set) var syncBrowsing = false
+    private var isSyncingNavigation = false
 
     /// `left` / `right`: new listers, or the models of listers joined into the window.
     init(left: ListerModel, right: ListerModel) {
@@ -59,6 +62,20 @@ final class DualListerWindowController: NSWindowController, NSWindowDelegate {
     func otherPane(of pane: ListerWindowController) -> ListerWindowController? {
         guard panes.contains(where: { $0 === pane }) else { return nil }
         return panes.first { $0 !== pane }
+    }
+
+    func setSyncBrowsing(_ enabled: Bool) {
+        syncBrowsing = enabled
+        for pane in panes { pane.model.syncBrowsing = enabled }
+    }
+
+    func syncNavigation(from pane: ListerWindowController, oldURL: URL, newURL: URL) {
+        guard syncBrowsing, !isSyncingNavigation, let other = otherPane(of: pane) else { return }
+        guard let target = ListerModel.synchronizedTarget(from: oldURL, to: newURL, otherURL: other.model.url) else { return }
+        guard target != other.model.url.standardizedFileURL else { return }
+        isSyncingNavigation = true
+        defer { isSyncingNavigation = false }
+        other.model.navigate(to: target)
     }
 
     /// The pane that holds `responder`: its list, path field, folder tree…

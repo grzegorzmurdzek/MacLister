@@ -54,6 +54,7 @@ struct PathBarView: View {
     var onToggleRoleLock: (ListerRole) -> Void = { _ in }
     var onConnect: (ServerProfile?) -> Void
     var onEditLabel: () -> Void = {}
+    var onToggleSync: (() -> Void)? = nil
     /// Icon size chosen in the view button's menu.
     var onIconSize: (CGFloat) -> Void = { Settings.iconSize = $0 }
     @ObservedObject private var servers = ServerStore.shared
@@ -61,6 +62,7 @@ struct PathBarView: View {
     @ObservedObject private var history = PathHistory.shared
     /// Settings → Listers → "Show the Group By button in the path bar".
     @AppStorage("showGroupButton") private var showGroupButton = false
+    @AppStorage("showSyncButton") private var showSyncButton = false
     @State private var text = ""
     @State private var hoveringGo = false
     @FocusState private var fieldFocused: Bool
@@ -97,6 +99,14 @@ struct PathBarView: View {
                 .contextMenu { viewMenuItems }
 
                 if showGroupButton { groupButton }
+
+                if showSyncButton, let onToggleSync {
+                    Button(action: onToggleSync) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(ToolbarIconButtonStyle(tint: model.syncBrowsing ? .accentColor : .secondary, iconSize: 13, forcePressed: model.syncBrowsing))
+                    .help(model.syncBrowsing ? tr("Synchronized browsing is ON (click to turn off)") : tr("Synchronized browsing (follow folder navigation in the other pane / lister)"))
+                }
 
                 roleButton(.source, title: "SRC", tint: .blue, help: "Make this lister the source of Copy / Move")
                 roleButton(.destination, title: "DST", tint: .orange, help: "Make this lister the destination of Copy / Move")

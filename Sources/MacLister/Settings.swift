@@ -104,6 +104,18 @@ enum AppTheme: String, CaseIterable {
     }
 }
 
+/// Keyboard behavior for entering/leaving folders and renaming files.
+enum NavigationKeyMode: String, CaseIterable {
+    case windows, macNative
+
+    var menuTitle: String {
+        switch self {
+        case .windows:   return tr("Windows / Classic (Enter opens, Backspace goes up, F2 renames)")
+        case .macNative: return tr("Mac native (Return renames, ⌘↓ opens, ⌘↑ goes up)")
+        }
+    }
+}
+
 /// Default action when files are dragged and dropped onto a lister or folder (when no filetype rule overrides it).
 enum DropAction: String, CaseIterable {
     case finder, copy, move, alias, symlink, ask
@@ -183,12 +195,14 @@ enum Settings {
             "tabDoubleClick": TabDoubleClickAction.nameTab.rawValue,
             "foldersFirst": true,
             "showGroupButton": false,
+            "showSyncButton": false,
             "showIconPreviews": true,
             "treeBackgroundStyle": TreeBackgroundStyle.solid.rawValue,
             "treePaneMode": TreePaneMode.tabs.rawValue,
             "treeSelectedTab": 0,
             "appTheme": AppTheme.system.rawValue,
             "defaultDropAction": DropAction.finder.rawValue,
+            "navigationKeyMode": NavigationKeyMode.windows.rawValue,
         ])
     }
 
@@ -340,6 +354,11 @@ enum Settings {
         set { defaults.set(newValue, forKey: "showGroupButton") }
     }
 
+    static var showSyncButton: Bool {
+        get { defaults.bool(forKey: "showSyncButton") }
+        set { defaults.set(newValue, forKey: "showSyncButton") }
+    }
+
     static var foldersFirst: Bool {
         get { defaults.bool(forKey: "foldersFirst") }
         set { defaults.set(newValue, forKey: "foldersFirst") }
@@ -433,6 +452,12 @@ enum Settings {
     static var defaultDropAction: DropAction {
         get { DropAction(rawValue: defaults.string(forKey: "defaultDropAction") ?? "") ?? .finder }
         set { defaults.set(newValue.rawValue, forKey: "defaultDropAction") }
+    }
+
+    /// Keyboard mode for entering/leaving folders and renaming items.
+    static var navigationKeyMode: NavigationKeyMode {
+        get { NavigationKeyMode(rawValue: defaults.string(forKey: "navigationKeyMode") ?? "") ?? .windows }
+        set { defaults.set(newValue.rawValue, forKey: "navigationKeyMode") }
     }
 
     /// A double-click on an archive shows its contents like a folder (read-only) instead of handing it to the system.

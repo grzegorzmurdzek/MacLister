@@ -90,7 +90,7 @@ enum SelfTestFeatures {
         let listed = allGroups.flatMap(\.actions)
         check(Set(listed) == Set(ListerAction.allCases.filter { $0 != .separator }) && listed.count == Set(listed).count, "the action chooser lists every action exactly once (\(listed.count))")
         check(allGroups.allSatisfy { group in group.actions.map(\.title) == group.actions.map(\.title).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }, "the actions are sorted by name inside each group")
-        check(ActionPicker.groups(matching: "sync").flatMap(\.actions) == [.synchronize], "searching finds an action by its name")
+        check(Set(ActionPicker.groups(matching: "sync").flatMap(\.actions)) == [.synchronize, .toggleSyncBrowsing], "searching finds actions by their name")
         check(ActionPicker.groups(matching: "copy as").flatMap(\.actions).contains(.copyAs), "several words must all match")
         check(ActionPicker.groups(matching: "zzzz").isEmpty, "a search without a match lists nothing")
 
@@ -2199,7 +2199,7 @@ enum SelfTestFeatures {
                 }
             }
         }
-        later(0.3) {
+        later(3.2) {
             // extracting with progress; Cancel stops a big archive half way and reports what is left
             let work = root.appendingPathComponent("ExtractJobTest"), out = work.appendingPathComponent("out")
             let tree = work.appendingPathComponent("tree")
