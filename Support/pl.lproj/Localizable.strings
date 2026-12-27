@@ -389,7 +389,7 @@
 "Show details: speed, graph, pause" = "Pokaż szczegóły: prędkość, wykres, pauza";
 "Show hidden files" = "Pokaż ukryte pliki";
 "Show in destination" = "Pokaż w celu";
-"Show only files matching these patterns (folders always stay). Leave empty to show everything." = "Pokaż tylko pliki pasujące do tych wzorców (foldery zawsze zostają). Zostaw puste, aby pokazać wszystko.";
+"Show only items matching these patterns. Leave empty to show everything." = "Pokaż tylko elementy pasujące do tych wzorców. Zostaw puste, aby pokazać wszystko.";
 "Size" = "Rozmiar";
 "Size, dates, permissions (⌘I)" = "Rozmiar, daty, uprawnienia (⌘I)";
 "Size:" = "Rozmiar:";

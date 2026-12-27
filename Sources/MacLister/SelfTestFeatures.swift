@@ -262,7 +262,7 @@ enum SelfTestFeatures {
         // filter
         later {
             one.model.setFilter("*.jpg *.png")
-            check(names(one.model) == ["b.jpg", "c.png", "big"], "filter keeps matching files and all folders: \(names(one.model))")
+            check(names(one.model) == ["b.jpg", "c.png"], "filter keeps only matching items: \(names(one.model))")
             one.model.setFilter("")
             check(names(one.model) == ["a.txt", "b.jpg", "c.png", "big"], "empty filter shows everything")
         }

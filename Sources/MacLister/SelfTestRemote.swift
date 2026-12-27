@@ -161,7 +161,7 @@ enum SelfTestRemote {
             model()?.setFilter("*.txt")
         }
         later(1.2) {
-            check(names() == ["a.txt", "docs", "with space"], "the filter applies to server listings (folders stay): \(names().sorted())")
+            check(names() == ["a.txt"], "the filter applies to server listings (folders included): \(names().sorted())")
             check(!names().contains("link"), "a symbolic link (a file for the filter) is filtered out")
             model()?.setFilter("")
             try? fm.removeItem(at: root.appendingPathComponent(".hidden-file"))

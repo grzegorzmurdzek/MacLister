@@ -82,7 +82,7 @@ final class ListerModel: ObservableObject {
     @Published private(set) var ascending = true
     /// What the files are grouped by (Finder's Group By). Remembered for each folder, like the icons or the list.
     @Published private(set) var groupKey: GroupKey = .none
-    /// Show-pattern filter: files must match it, folders are always shown. Empty = no filter.
+    /// Show-pattern filter: files and folders must match it. Empty = no filter.
     @Published private(set) var filter = ""
     /// Remembered between "select by pattern" prompts.
     var lastPattern = "*"
@@ -256,7 +256,7 @@ final class ListerModel: ObservableObject {
         let generation = loadGeneration
         let patterns = NamePattern.parse(filter)
         func shown(_ list: [FileItem]) -> [FileItem] {
-            let kept = filter.isEmpty ? list : list.filter { $0.isNavigable || NamePattern.matches($0.name, patterns: patterns) }
+            let kept = filter.isEmpty ? list : list.filter { NamePattern.matches($0.name, patterns: patterns) }
             return Self.sorted(kept, by: sortKey, ascending: ascending)
         }
         switch place {
@@ -462,7 +462,7 @@ final class ListerModel: ObservableObject {
         let patterns = NamePattern.parse(filter)
         return entries.compactMap { entry in
             if entry.name.hasPrefix("."), !showHidden { return nil }
-            if !filter.isEmpty, !entry.isDirectory, !NamePattern.matches(entry.name, patterns: patterns) { return nil }
+            if !filter.isEmpty, !NamePattern.matches(entry.name, patterns: patterns) { return nil }
             let child = RemoteURL.child(of: folder, named: entry.name)
             var item = FileItem(url: child, name: entry.name, isDirectory: entry.isDirectory, isPackage: false,
                                 isHidden: entry.name.hasPrefix("."), size: entry.isDirectory ? sizeCache[child] : entry.size,
@@ -715,7 +715,7 @@ final class ListerModel: ObservableObject {
         let listed: [FileItem] = urls.map { makeItem(for: $0, keys: keys, columns: columns, grouping: grouping) }
         guard !filter.isEmpty else { return listed }
         let patterns = NamePattern.parse(filter)
-        return listed.filter { $0.isNavigable || NamePattern.matches($0.name, patterns: patterns) }
+        return listed.filter { NamePattern.matches($0.name, patterns: patterns) }
     }
 
     /// Folders come first (unless the setting is off); inside each group, or among everything, the chosen column decides.

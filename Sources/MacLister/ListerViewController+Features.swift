@@ -74,7 +74,7 @@ extension ListerViewController {
     func promptFilter() {
         promptText(
             title: tr("Filter"),
-            message: tr("Show only files matching these patterns (folders always stay). Leave empty to show everything."),
+            message: tr("Show only items matching these patterns. Leave empty to show everything."),
             initial: model.filter,
             button: tr("Apply")
         ) { [weak self] text in self?.model.setFilter(text) }
